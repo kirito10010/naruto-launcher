@@ -18,6 +18,14 @@
       --btnBorder: #cfe3df;
       --separator: #dbe7e5;
       --accent: #14b8a6;
+      --accent2: #2dd4bf;
+      --accentText: #ffffff;
+      --accentSoft: rgba(20,184,166,.10);
+      --accentSoft2: rgba(20,184,166,.18);
+      --shadowColor: rgba(20,184,166,.16);
+      --panelBg: rgba(255,255,255,.72);
+      --menuBg: #ffffff;
+      --menuText: #1e2a37;
       --toolbarHeight: 44px;
       --uiScale: 1;
       --toolbarScale: 1;
@@ -322,10 +330,10 @@
       border-radius: 8px;
     }
     .more-sidebar-close:hover { background: rgba(128,128,128,.16); color: var(--text); }
-    .more-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
+    .more-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 6px; }
     .more-sidebar-foot {
       flex-shrink: 0;
-      padding: 8px 14px 14px;
+      padding: 10px 14px 14px;
       border-top: 1px solid var(--border);
       text-align: center;
     }
@@ -333,12 +341,39 @@
       color: var(--accent);
       font-size: 11.5px;
       cursor: pointer;
-      text-decoration: underline;
+      text-decoration: none;
     }
-    .about-link:hover { opacity: .75; }
+    .about-link:hover { text-decoration: underline; }
+    .more-group {
+      background: var(--panelBg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 5px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.03);
+    }
+    .more-sec {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10.5px;
+      color: var(--sub);
+      font-weight: 600;
+      letter-spacing: .3px;
+      margin: 8px 8px 4px;
+    }
+    .more-sec::before {
+      content: '';
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .more-group .more-sec { margin-top: 4px; }
     .mi {
-      padding: 9px 12px;
-      border-radius: 10px;
+      min-height: 34px;
+      padding: 0 9px;
+      border-radius: 9px;
       font-size: 12.5px;
       color: var(--text);
       cursor: pointer;
@@ -346,16 +381,57 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      background: rgba(128,128,128,.06);
+      background: transparent;
       border: 1px solid transparent;
-      margin-bottom: 6px;
       transition: background .15s, border-color .15s;
     }
-    .mi:hover { background: rgba(128,128,128,.16); border-color: var(--border); }
-    .mi-key { font-size: 10.5px; color: var(--sub); font-weight: normal; }
-    .more-sec { font-size: 10.5px; color: var(--sub); font-weight: 600; margin: 12px 10px 4px; }
-    .more-sec:first-child { margin-top: 2px; }
-    .more-opacity { padding: 10px 12px 6px; }
+    .mi:hover { background: var(--accentSoft); border-color: var(--accentSoft2); }
+    .mi-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .mi-icon {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: var(--accentSoft);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      flex: 0 0 auto;
+    }
+    .mi-state { font-size: 11px; color: var(--sub); }
+    .mi-key {
+      font-size: 10.5px;
+      color: var(--sub);
+      font-weight: normal;
+      padding: 1px 5px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+    }
+    .mini-switch {
+      width: 34px;
+      height: 19px;
+      border-radius: 999px;
+      background: rgba(128,128,128,.24);
+      position: relative;
+      flex: 0 0 auto;
+      transition: background .18s;
+    }
+    .mini-switch::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,.18);
+      transition: transform .18s;
+    }
+    .mini-switch.on { background: var(--accent); }
+    .mini-switch.on::after { transform: translateX(15px); }
+    .more-opacity { padding: 8px 9px 6px; }
     .more-opacity-head {
       display: flex;
       align-items: center;
@@ -364,27 +440,73 @@
       color: var(--text);
       margin-bottom: 8px;
     }
-    .more-opacity-head b { font-size: 11.5px; color: var(--accent); }
+    .value-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accentSoft);
+      border-radius: 999px;
+      padding: 2px 8px;
+    }
     .more-opacity input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-    .more-speed { padding: 4px 12px 10px; }
+    .more-speed { padding: 4px 9px 8px; }
     .more-speed-btns { display: flex; gap: 5px; }
     .more-speed-btns button {
       flex: 1 1 0;
-      border: 1px solid var(--btnBorder);
-      background: var(--btnBg);
+      border: 1px solid var(--border);
+      background: transparent;
       color: var(--text);
       border-radius: 8px;
       padding: 6px 0;
       font-size: 11px;
       cursor: pointer;
+      transition: background .15s, border-color .15s;
     }
-    .more-speed-btns button:hover { background: var(--btnHover); }
+    .more-speed-btns button:hover { background: var(--accentSoft); }
     .more-speed-btns button.active {
       background: var(--accent);
       border-color: transparent;
-      color: #fff;
+      color: var(--accentText);
       font-weight: 600;
+      box-shadow: 0 2px 6px var(--shadowColor);
     }
+    .seg {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      background: var(--accentSoft);
+      border-radius: 8px;
+      flex: 0 0 auto;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--sub);
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    .seg button.active {
+      background: var(--panelBg);
+      color: var(--accent);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    }
+    .speed-select {
+      height: 26px;
+      padding: 0 6px;
+      border: 1px solid var(--btnBorder);
+      border-radius: 8px;
+      background: var(--btnBg);
+      color: var(--text);
+      font-size: 11.5px;
+      cursor: pointer;
+      -webkit-app-region: no-drag;
+    }
+    .speed-select:focus { border-color: var(--accent); outline: none; }
+    .speed-select option { background: var(--menuBg); color: var(--menuText); }
     .win-ctrls {
       display: flex;
       gap: 2px;
@@ -545,34 +667,43 @@
       margin: 0;
     }
     .account-sidebar-btn {
-      padding: 6px 12px;
-      border: none;
-      border-radius: 8px;
+      height: 30px;
+      padding: 0 12px;
+      border: 1px solid transparent;
+      border-radius: 9px;
       cursor: pointer;
       font-size: 12px;
-      transition: background 0.2s, filter 0.2s;
+      font-weight: 600;
+      transition: background 0.18s, border-color 0.18s, filter 0.18s;
     }
     .account-sidebar-add {
-      background: var(--accent);
-      color: #fff;
-      font-weight: bold;
+      width: 30px;
+      padding: 0;
+      background: var(--accentSoft);
+      border-color: var(--accentSoft2);
+      color: var(--accent);
+      font-size: 16px;
+      font-weight: 500;
     }
     .account-sidebar-add:hover {
-      filter: brightness(1.08);
+      background: var(--accentSoft2);
     }
     .account-sidebar-launch-all {
-      background: #10b981;
-      color: #fff;
+      background: var(--accent);
+      color: var(--accentText);
+      box-shadow: 0 2px 8px var(--shadowColor);
     }
     .account-sidebar-launch-all:hover {
-      filter: brightness(1.08);
+      filter: brightness(1.06);
     }
     .account-sidebar-close {
       background: transparent;
       color: var(--sub);
       padding: 4px 8px;
+      font-weight: 400;
     }
     .account-sidebar-close:hover {
+      background: var(--accentSoft);
       color: var(--text);
     }
     .account-sidebar-list {
@@ -587,13 +718,15 @@
       border-radius: 12px;
       background: rgba(128,128,128,.08);
       margin-bottom: 8px;
-      cursor: pointer;
+      cursor: grab;
       transition: background 0.18s, border-color 0.18s;
     }
+    .account-sidebar-item:active { cursor: grabbing; }
     .account-sidebar-item:hover {
-      background: rgba(128,128,128,.14);
-      border-color: var(--border);
+      background: var(--accentSoft);
+      border-color: var(--accentSoft2);
     }
+    .account-sidebar-item.dragging { opacity: .45; }
     .account-sidebar-head {
       display: flex;
       align-items: center;
@@ -632,10 +765,54 @@
       border-radius: 50%;
       background: var(--sub);
       cursor: default;
+      position: relative;
     }
-    .account-sidebar-status-dot.valid { background: #10b981; }
-    .account-sidebar-status-dot.saved { background: #eab308; }
-    .account-sidebar-status-dot.invalid { background: #ef4444; }
+    /* 悬停说明：颜色含义 + 上次续期时间 */
+    .account-sidebar-status-dot::after {
+      content: attr(data-tip);
+      position: absolute;
+      right: 0;
+      bottom: 14px;
+      width: max-content;
+      max-width: 220px;
+      white-space: normal;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: var(--menuBg);
+      color: var(--menuText);
+      border: 1px solid var(--border);
+      box-shadow: 0 6px 18px rgba(0,0,0,.24);
+      font-size: 11px;
+      line-height: 1.5;
+      font-weight: 400;
+      text-align: left;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity .14s;
+      pointer-events: none;
+      z-index: 30;
+    }
+    .account-sidebar-status-dot::before {
+      content: '';
+      position: absolute;
+      right: 3px;
+      bottom: 10px;
+      border: 4px solid transparent;
+      border-top-color: var(--border);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity .14s;
+      pointer-events: none;
+      z-index: 31;
+    }
+    .account-sidebar-status-dot:hover::after,
+    .account-sidebar-status-dot:hover::before {
+      opacity: 1;
+      visibility: visible;
+    }
+    .account-sidebar-status-dot.valid { background: #34d399; }
+    .account-sidebar-status-dot.saved { background: #fbbf24; }
+    .account-sidebar-status-dot.invalid { background: #f87171; }
     .account-zone-select {
       flex: 1;
       min-width: 0;
@@ -656,7 +833,7 @@
       flex: 1;
       height: 26px;
       padding: 0 6px;
-      border: none;
+      border: 1px solid transparent;
       border-radius: 8px;
       cursor: pointer;
       display: flex;
@@ -664,24 +841,25 @@
       justify-content: center;
       font-size: 11px;
       white-space: nowrap;
-      background: rgba(128,128,128,.16);
+      background: var(--accentSoft);
       color: var(--text);
-      transition: background 0.18s, filter 0.18s;
+      transition: background 0.18s, border-color 0.18s, filter 0.18s;
     }
     .account-sidebar-action-btn:hover {
-      background: rgba(128,128,128,.28);
+      background: var(--accentSoft2);
     }
     .account-sidebar-action-btn.open {
       flex: 1.2;
       background: var(--accent);
-      color: #fff;
+      color: var(--accentText);
       font-weight: 600;
+      box-shadow: 0 2px 6px var(--shadowColor);
     }
     .account-sidebar-action-btn.open:hover {
-      filter: brightness(1.08);
+      filter: brightness(1.06);
     }
     .account-sidebar-action-btn.delete:hover {
-      background: rgba(239,68,68,.18);
+      background: rgba(239,68,68,.14);
       color: #ef4444;
     }
     .account-sidebar-hint {
@@ -776,6 +954,14 @@
       </div>
     </div>
     <div class="tb-right">
+      <select class="speed-select" id="speedSelect" title="变速" style="display:none;">
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1x</option>
+        <option value="2">2x</option>
+        <option value="4">4x</option>
+        <option value="6">6x</option>
+        <option value="10">10x</option>
+      </select>
       <button class="tbtn" id="btn-relogin" title="凭证登录失败？改用账号密码登录" style="display:none;width:auto;padding:0 9px;font-size:12px;">密码登录</button>
       <button class="tbtn" id="btn-accounts" title="账号管理"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></button>
       <button class="tbtn" id="btn-more" title="更多">&#8943;</button>
@@ -816,29 +1002,43 @@
     </div>
     <div class="more-sidebar-body">
       <div class="more-sec">窗口</div>
-      <div class="mi" data-act="refresh">刷新</div>
-      <div class="mi" data-act="mute" id="miMute">静音：关</div>
-      <div class="mi" data-act="tabmode" id="miTabMode">标签栏：侧边</div>
-      <div class="mi" data-act="fullscreen">全屏（F11）</div>
-      <div class="mi" data-act="boss">老板键：隐藏 / 还原<span class="mi-key">F9</span></div>
-      <div class="more-opacity">
-        <div class="more-opacity-head"><span>窗口透明度</span><b id="opacityVal">100%</b></div>
-        <input type="range" id="opacityRange" min="10" max="100" step="5" value="100">
+      <div class="more-group">
+        <div class="mi" data-act="refresh"><span class="mi-label"><span class="mi-icon">&#8635;</span>刷新</span></div>
+        <div class="mi" data-act="mute" id="miMute"><span class="mi-label"><span class="mi-icon">&#9834;</span>静音</span><span class="mini-switch" id="muteSwitch"></span></div>
+        <div class="mi" data-act="fullscreen"><span class="mi-label"><span class="mi-icon">&#9974;</span>全屏</span><span class="mi-key">F11</span></div>
+        <div class="mi" data-act="boss"><span class="mi-label"><span class="mi-icon">&#128065;</span>老板键</span><span class="mi-key">F9</span></div>
       </div>
-      <div class="more-speed">
-        <div class="more-opacity-head"><span>变速</span><b id="moreSpeedVal">1x</b></div>
-        <div class="more-speed-btns" id="moreSpeedBtns">
-          <button data-speed="0.5">0.5x</button>
-          <button data-speed="1">1x</button>
-          <button data-speed="2">2x</button>
-          <button data-speed="4">4x</button>
-          <button data-speed="6">6x</button>
-          <button data-speed="10">10x</button>
+
+      <div class="more-sec">显示</div>
+      <div class="more-group">
+        <div class="mi" data-act="tabmode" id="miTabMode"><span class="mi-label"><span class="mi-icon">&#9636;</span>标签栏</span>
+          <span class="seg" id="tabModeSeg"><button type="button" data-tabmode="sidebar">侧边</button><button type="button" data-tabmode="taskbar">顶栏</button></span>
+        </div>
+        <div class="more-opacity">
+          <div class="more-opacity-head"><span>窗口透明度</span><span class="value-pill" id="opacityVal">100%</span></div>
+          <input type="range" id="opacityRange" min="10" max="100" step="5" value="100">
+        </div>
+        <div class="more-speed" id="moreSpeed">
+          <div class="more-opacity-head"><span>变速</span><span class="value-pill" id="moreSpeedVal">1x</span></div>
+          <div class="more-speed-btns" id="moreSpeedBtns">
+            <button data-speed="0.5">0.5x</button>
+            <button data-speed="1">1x</button>
+            <button data-speed="2">2x</button>
+            <button data-speed="4">4x</button>
+            <button data-speed="6">6x</button>
+            <button data-speed="10">10x</button>
+          </div>
+        </div>
+        <div class="mi" data-act="speedui" id="miSpeedUi"><span class="mi-label"><span class="mi-icon">&#8645;</span>变速显示</span>
+          <span class="seg" id="speedUiSeg"><button type="button" data-speedui="panel">面板</button><button type="button" data-speedui="toolbar">顶栏</button></span>
         </div>
       </div>
+
       <div class="more-sec">工具</div>
-      <div class="mi" data-act="url-tool">网址调试</div>
-      <div class="mi" data-act="help">操作说明</div>
+      <div class="more-group">
+        <div class="mi" data-act="url-tool"><span class="mi-label"><span class="mi-icon">&#128279;</span>网址调试</span></div>
+        <div class="mi" data-act="help"><span class="mi-label"><span class="mi-icon">?</span>操作说明</span></div>
+      </div>
     </div>
     <div class="more-sidebar-foot">
       <span class="about-link" id="moreAbout">关于</span>
@@ -880,6 +1080,8 @@
     // 点侧边栏和两个开关按钮以外的任何位置，也关闭侧边栏（工具栏区域走这里）
     document.addEventListener('mousedown', (e) => {
       if (!openSidebar) return;
+      // 说明 / 关于弹层在最上层：本次点击先交给弹层处理，侧边栏保持打开
+      if (document.getElementById('helpModal') || document.getElementById('aboutModal')) return;
       const t = e.target;
       if (!t || !t.closest) return;
       if (t.closest('#tab-sidebar') || t.closest('#account-sidebar') || t.closest('#moreSidebar') ||
@@ -897,6 +1099,11 @@
     const moreSpeedVal = document.getElementById('moreSpeedVal');
     const miTabMode = document.getElementById('miTabMode');
     const miMute = document.getElementById('miMute');
+    const speedSelect = document.getElementById('speedSelect');
+    const muteSwitch = document.getElementById('muteSwitch');
+    const tabModeSeg = document.getElementById('tabModeSeg');
+    const speedUiSeg = document.getElementById('speedUiSeg');
+    const moreSpeedEl = document.getElementById('moreSpeed');
 
     let tabs = [];
     let activeTabId = null;
@@ -904,25 +1111,28 @@
     let currentGame = null;
     let diskCache = true;
     let windowSlot = 1;   // 由主进程 game-info 下发：本窗口的会话槽位（避免多窗口共用同一 partition）
-    // 渲染分辨率（固定 16:9）：只决定游戏渲染像素，整体等比缩放到窗口；默认 1600×900
-    let renderConfig = { width: 1600, height: 900 };
-    let flashQuality = 'high';   // 游戏画面画质：high / medium / low
+    // 渲染分辨率（固定 16:9）：只决定游戏渲染像素，整体等比缩放到窗口；默认 1792×1008
+    let renderConfig = { width: 1792, height: 1008 };
+    let flashQuality = 'low';   // 游戏画面画质：low（默认）/ medium / high
     let dragState = null;        // 标签拖拽状态
     let isMuted = false;
     let tabCounter = 0;
     let currentSpeed = 1;
     let isWindowActive = true;
     let tabDisplayMode = 'sidebar';
+    let speedUiMode = 'panel';   // panel = 更多侧栏按钮组，toolbar = 顶栏下拉
+    let dragEndedAt = 0;         // 刚结束拖拽的时间，用来抑制误触 click
+    let accountsRenderPending = false;
 
     function normalizeFlashQuality(v) {
-      return (v === 'low' || v === 'medium' || v === 'high') ? v : 'high';
+      return (v === 'low' || v === 'medium' || v === 'high') ? v : 'low';
     }
 
     // 游戏最大只到 1920×1080；只保留 5 个常用档位，从高到低
-    const RENDER_WIDTHS = [1920, 1600, 1440, 1280];
+    const RENDER_WIDTHS = [1920, 1792, 1728, 1600];
     function normalizeRenderConfig(cfg) {
       const c = cfg || {};
-      const width = RENDER_WIDTHS.indexOf(parseInt(c.width, 10)) >= 0 ? parseInt(c.width, 10) : 1600;
+      const width = RENDER_WIDTHS.indexOf(parseInt(c.width, 10)) >= 0 ? parseInt(c.width, 10) : 1792;
       return { width: width, height: Math.round(width * 9 / 16) };
     }
 
@@ -1144,7 +1354,11 @@
       if (!tab || !tab._webview) return;
       try {
         const id = tab._webview.getWebContentsId();
-        if (id) ipcRenderer.send('set-tab-throttle', { webContentsId: id, throttled: !!throttled });
+        if (id) {
+          ipcRenderer.send('set-tab-throttle', { webContentsId: id, throttled: !!throttled });
+          // 后台标签的渲染进程降为普通优先级，不跟当前标签抢 CPU
+          ipcRenderer.send('set-tab-priority', { webContentsId: id, active: !throttled });
+        }
       } catch (e) {}
     }
 
@@ -1246,6 +1460,8 @@
       tab._usingCredential = !!cred;
 
       const targetUrl = cred ? cred.login_url : (zoneLoginUrl || (currentGame ? currentGame.url : 'https://huoying.qq.com/'));
+      // QQ 游戏大厅入口对 Referer 敏感，缺失时容易偶发 403
+      const isQQGameEntry = /social_hall\/app_frame/i.test(targetUrl || '');
       const webview = document.createElement('webview');
       // 关键：Flash 在页面加载时按当时的逻辑视口初始化舞台。
       // 先挂 about:blank，等 guest 就绪、把页面缩放（逻辑宽度=1920）设好后再加载真实地址，
@@ -1253,6 +1469,15 @@
       tab._stageW = normalizeRenderConfig(renderConfig).width;
       tab._webview = webview;
       paintStage(tab);
+
+      let qqgameRetry = 0;
+      // QQGame 入口带 Referer，降低被风控 403 的概率
+      const loadTarget = function (url, referer) {
+        try {
+          if (referer) webview.loadURL(url, { httpReferrer: referer });
+          else webview.loadURL(url);
+        } catch (e) {}
+      };
 
       webview.setAttribute('plugins', '');
       // 不设置 allowpopups，阻止 window.open 弹窗
@@ -1288,6 +1513,20 @@
       });
 
       webview.addEventListener('did-navigate', (e) => {
+        // 进入过游戏页后，再次回到登录页 = 用户在游戏内退出登录：
+        // 清掉该区服凭证并停在登录页，下次进入不自动还原登录态。
+        if (tab._hadSession && isLoginPage(e.url)) {
+          tab._hadSession = false;
+          tab._usingCredential = false;
+          updateReloginButton();
+          const acc = tab._pendingAccount;
+          if (acc && acc.id) {
+            const zone = (acc.credential && acc.credential.zone_id) || acc.lastZoneId || '';
+            try { window.gameAPI.clearCredential(acc.id, zone); } catch (err) {}
+            if (acc.credential) acc.credential.login_url = '';
+          }
+          return;
+        }
         // 凭证直连后如果被重定向到登录页 → 凭证失效：打标记并回退官方登录
         if (tab._usingCredential && isLoginPage(e.url)) {
           tab._usingCredential = false;
@@ -1316,18 +1555,31 @@
 
       webview.addEventListener('did-stop-loading', () => {
         tryPendingInject(tab);
+        // 真正停在游戏页才算建立过会话；凭证首次加载被重定向到登录页不算退出登录
+        try {
+          const landed = webview.getURL() || '';
+          if (/^https?:/i.test(landed) && !isLoginPage(landed)) tab._hadSession = true;
+        } catch (e) {}
         // 页面导航后 zoomFactor 可能被重置，强制本标签重算一次
         tab._appliedZoom = 0;
         tab._renderKey = null;
         applyRenderConfig();
-        // QQ游戏大厅入口被拦（403 Forbidden）时，自动回退到官网入口，避免停在错误页
+        // QQ游戏大厅入口被拦（403 Forbidden）时，先重试入口，连续失败才回退官网
         try {
           const cur = webview.getURL() || '';
           if (/social_hall\/app_frame/i.test(cur)) {
             webview.executeJavaScript('(document.body && document.body.innerText || "").slice(0, 80)').then(function (txt) {
               if (txt && txt.indexOf('Forbidden') >= 0) {
-                window.gameAPI.debugLog('warn', 'load', 'QQ游戏大厅入口被拒绝(403)，自动回退官网入口');
-                try { webview.loadURL('https://huoying.qq.com/'); } catch (e) {}
+                if (qqgameRetry < 2) {
+                  qqgameRetry++;
+                  window.gameAPI.debugLog('warn', 'load', 'QQ游戏大厅入口 403，重试 #' + qqgameRetry);
+                  setTimeout(function () {
+                    if (tab._webview === webview) loadTarget(cur, 'https://minigame.qq.com/');
+                  }, 500);
+                  return;
+                }
+                window.gameAPI.debugLog('warn', 'load', 'QQ游戏大厅入口连续 403，回退官网入口');
+                try { loadTarget('https://huoying.qq.com/'); } catch (e) {}
               }
             }).catch(function () {});
           }
@@ -1372,7 +1624,7 @@
         targetLoaded = true;
         try { webview.removeEventListener('dom-ready', onBlankReady); } catch (e) {}
         try { paintStage(tab); } catch (e) {}
-        try { webview.loadURL(targetUrl); } catch (e) {}
+        loadTarget(targetUrl, isQQGameEntry ? 'https://minigame.qq.com/' : '');
       };
       const onBlankReady = function () { startTargetLoad(); };
       webview.addEventListener('dom-ready', onBlankReady);
@@ -1730,6 +1982,7 @@
       if (!dragState) return;
       const st = dragState;
       st.dropped = true;
+      dragEndedAt = Date.now();
       const idx = st.preview ? st.preview.idx : (st.over ? st.over.idx : 0);
       cleanupDragPlaceholder();
       hideDropLine();
@@ -1799,9 +2052,15 @@
       accounts = accounts.map(function (a) { return a.qq ? visible[vi++] : a; });
       renderAccountSidebar();
       try { window.gameAPI.saveAccounts(accounts); } catch (e) {}
+      // 拖拽期间主进程可能广播过账号变化，结束后补一次刷新
+      if (accountsRenderPending) {
+        accountsRenderPending = false;
+        try { window.gameAPI.getAccounts(); } catch (e) {}
+      }
     }
 
     function bindAccountDrag(el, account) {
+      if (!account || account.id === undefined || account.id === null) return;
       el.draggable = true;
       // 按钮 / 下拉框不参与拖拽，避免影响点击和选择区服
       Array.prototype.forEach.call(el.querySelectorAll('button, select, input'), function (c) {
@@ -1854,6 +2113,7 @@
         el.classList.add('dragging');
       });
       el.addEventListener('dragend', function (e) {
+        dragEndedAt = Date.now();
         el.classList.remove('dragging');
         cleanupDragPlaceholder();
         hideDropLine();
@@ -1881,7 +2141,12 @@
       tabsContainer.style.display = isTaskbar ? 'flex' : 'none';
       if (openSidebar === 'tabs') setSidebar(null);
       btnTabSidebar.style.display = isTaskbar ? 'none' : '';
-      if (miTabMode) miTabMode.textContent = '标签栏：' + (isTaskbar ? '顶栏' : '侧边');
+      if (miTabMode) miTabMode.title = isTaskbar ? '当前：顶栏' : '当前：侧边';
+      if (tabModeSeg) {
+        Array.prototype.forEach.call(tabModeSeg.querySelectorAll('button[data-tabmode]'), function (b) {
+          b.classList.toggle('active', b.dataset.tabmode === tabDisplayMode);
+        });
+      }
       // 用户主动切换时写入全局配置，下次打开游戏窗口继续使用
       if (persist !== false) {
         try { window.gameAPI.setConfig('tabDisplayMode', tabDisplayMode); } catch (e) {}
@@ -1936,9 +2201,12 @@
       const withRenewed = function(s) { return renewed ? s + '｜' + renewed : s; };
       if (!cred || !cred.login_url) return { cls: '', title: '未保存凭证' };
       const exp = cred.expires_at ? new Date(cred.expires_at).getTime() : 0;
-      // 明确标记失效，或本地记录的到期时间已过
-      if (cred.expired_at || (exp && exp <= Date.now())) {
-        return { cls: 'invalid', title: withRenewed('凭证已失效，进入时需要重新登录') };
+      // 软过期：标记失效或 cookie 到期时间过了，进入时仍会尝试自动登录
+      if (cred.expired_at) {
+        return { cls: 'saved', title: withRenewed('已标记失效，进入时会再次尝试自动登录') };
+      }
+      if (exp && exp <= Date.now()) {
+        return { cls: 'saved', title: withRenewed('Cookie 到期时间已过，进入时会再次尝试自动登录') };
       }
       // 会话型 skey 没有真实到期时间：约 24 小时是经验值
       if (!exp) {
@@ -1967,9 +2235,10 @@
         const zoneName = selected ? accountZoneName(selected) : '';
         const title = zoneName || a.windowName || '未选区服';
         const tag = (a.windowName && a.windowName !== a.qq && a.windowName !== zoneName) ? a.windowName : '';
+        const aid = String(a.id);
         let titleHtml;
         if (zones.length > 1) {
-          titleHtml = '<select class="account-zone-select" data-account-id="' + a.id + '" title="选择区服">' +
+          titleHtml = '<select class="account-zone-select" data-account-id="' + escapeHtml(aid) + '" title="选择区服">' +
             zones.map(function(z) {
               const zk = accountZoneKey(z);
               return '<option value="' + escapeHtml(zk) + '"' + (zk === selectedKey ? ' selected' : '') + '>' +
@@ -1980,19 +2249,19 @@
           titleHtml = '<span class="account-sidebar-win-name">' + escapeHtml(title) + '</span>';
         }
         const clearBtn = (selected && selected.login_url)
-          ? '<button class="account-sidebar-action-btn clear" data-clear-cred-id="' + a.id + '" data-clear-zone="' + escapeHtml(selectedKey) + '" title="清除当前区服凭证">清凭证</button>'
+          ? '<button class="account-sidebar-action-btn clear" data-clear-cred-id="' + escapeHtml(aid) + '" data-clear-zone="' + escapeHtml(selectedKey) + '" title="清除当前区服凭证">清凭证</button>'
           : '';
-        html += '<div class="account-sidebar-item" data-account-id="' + a.id + '">' +
+        html += '<div class="account-sidebar-item" data-account-id="' + escapeHtml(aid) + '" draggable="true">' +
           '<div class="account-sidebar-head">' + titleHtml +
             (tag ? '<span class="account-sidebar-tag">' + escapeHtml(tag) + '</span>' : '') +
-            '<span class="account-sidebar-status-dot ' + st.cls + '" title="' + escapeHtml(st.title) + '"></span>' +
+            '<span class="account-sidebar-status-dot ' + st.cls + '" data-tip="' + escapeHtml(st.title) + '" aria-label="' + escapeHtml(st.title) + '"></span>' +
           '</div>' +
           '<div class="account-sidebar-qq">' + escapeHtml(a.qq) + '</div>' +
           '<div class="account-sidebar-actions">' +
-            '<button class="account-sidebar-action-btn open" data-open-id="' + a.id + '" data-open-zone="' + escapeHtml(selectedKey) + '">进入</button>' +
+            '<button class="account-sidebar-action-btn open" data-open-id="' + escapeHtml(aid) + '" data-open-zone="' + escapeHtml(selectedKey) + '">进入</button>' +
             clearBtn +
-            '<button class="account-sidebar-action-btn edit" data-edit-id="' + a.id + '">编辑</button>' +
-            '<button class="account-sidebar-action-btn delete" data-delete-id="' + a.id + '">删除</button>' +
+            '<button class="account-sidebar-action-btn edit" data-edit-id="' + escapeHtml(aid) + '">编辑</button>' +
+            '<button class="account-sidebar-action-btn delete" data-delete-id="' + escapeHtml(aid) + '">删除</button>' +
           '</div>' +
         '</div>';
       });
@@ -2142,7 +2411,7 @@
       }
     });
 
-    // 变速：更多侧边栏按钮组（工具栏不再放变速）
+    // 变速：面板按钮组 / 顶栏下拉，二者共用同一份状态
     function formatSpeed(v) { return (Math.abs(v - 0.5) < 1e-6) ? '0.5x' : (v + 'x'); }
     function syncSpeedUI(v) {
       currentSpeed = Number(v) || 1;
@@ -2152,6 +2421,25 @@
           b.classList.toggle('active', Math.abs(parseFloat(b.dataset.speed) - currentSpeed) < 1e-6);
         });
       }
+      if (speedSelect) {
+        const want = String(currentSpeed);
+        if (speedSelect.value !== want) {
+          Array.prototype.forEach.call(speedSelect.options, function (o) {
+            if (o.value === want) speedSelect.value = want;
+          });
+        }
+      }
+    }
+    function applySpeedUi(mode, persist) {
+      speedUiMode = (mode === 'toolbar') ? 'toolbar' : 'panel';
+      if (speedSelect) speedSelect.style.display = (speedUiMode === 'toolbar') ? '' : 'none';
+      if (moreSpeedEl) moreSpeedEl.style.display = (speedUiMode === 'panel') ? '' : 'none';
+      if (speedUiSeg) {
+        Array.prototype.forEach.call(speedUiSeg.querySelectorAll('button[data-speedui]'), function (b) {
+          b.classList.toggle('active', b.dataset.speedui === speedUiMode);
+        });
+      }
+      if (persist) { try { window.gameAPI.setConfig('speedUi', speedUiMode); } catch (e) {} }
     }
     if (moreSpeedBtns) {
       moreSpeedBtns.addEventListener('click', function (e) {
@@ -2162,10 +2450,35 @@
         try { window.gameAPI.setSpeed(v); } catch (err) {}
       });
     }
+    if (speedSelect) {
+      speedSelect.addEventListener('change', function () {
+        const v = parseFloat(speedSelect.value) || 1;
+        syncSpeedUI(v);
+        try { window.gameAPI.setSpeed(v); } catch (err) {}
+      });
+    }
+    if (speedUiSeg) {
+      speedUiSeg.addEventListener('click', function (e) {
+        const b = e.target.closest('button[data-speedui]');
+        if (!b) return;
+        e.stopPropagation();
+        applySpeedUi(b.dataset.speedui, true);
+      });
+    }
+    if (tabModeSeg) {
+      tabModeSeg.addEventListener('click', function (e) {
+        const b = e.target.closest('button[data-tabmode]');
+        if (!b) return;
+        e.stopPropagation();
+        setTabDisplayMode(b.dataset.tabmode, true);
+      });
+    }
     syncSpeedUI(currentSpeed);
+    applySpeedUi(speedUiMode, false);
 
     function syncMuteLabel() {
-      if (miMute) miMute.textContent = isMuted ? '静音：已开' : '静音：关';
+      if (muteSwitch) muteSwitch.classList.toggle('on', !!isMuted);
+      if (miMute) miMute.title = isMuted ? '已静音' : '未静音';
     }
 
     function toggleMute() {
@@ -2288,10 +2601,11 @@
         window.gameAPI.refreshPage();
       } else if (act === 'tabmode') {
         setTabDisplayMode(tabDisplayMode === 'sidebar' ? 'taskbar' : 'sidebar');
+      } else if (act === 'speedui') {
+        applySpeedUi(speedUiMode === 'panel' ? 'toolbar' : 'panel', true);
       } else if (act === 'mute') {
         toggleMute();
       } else if (act === 'help') {
-        setSidebar(null);
         openHelp();
       } else if (act === 'url-tool') {
         setSidebar(null);
@@ -2352,6 +2666,8 @@
 
     document.getElementById('account-sidebar-list').addEventListener('click', (e) => {
       const target = e.target;
+      // 拖动松手后浏览器可能补发 click：抑制，避免把别的账号注入当前标签
+      if (Date.now() - dragEndedAt < 250) return;
 
       if (target.classList.contains('open') || target.closest('.open')) {
         const btn = target.classList.contains('open') ? target : target.closest('.open');
@@ -2395,7 +2711,7 @@
       if (!sel) return;
       const accountId = sel.dataset.accountId;
       const zoneId = sel.value;
-      const acc = accounts.find(a => a.id === accountId);
+      const acc = accounts.find(a => String(a.id) === String(accountId));
       if (acc) {
         acc.lastZoneId = zoneId;
         try { window.gameAPI.setAccountZone(accountId, zoneId); } catch (err) {}
@@ -2405,6 +2721,11 @@
 
     // IPC 事件监听
     ipcRenderer.on('accounts-update', (event, accountList) => {
+      // 拖拽过程中重渲染会让拖动源脱离 DOM，导致落点错误：延后到拖拽结束
+      if (dragState && dragState.accountId) {
+        accountsRenderPending = true;
+        return;
+      }
       accounts = accountList || [];
       renderAccountSidebar();
     });
@@ -2420,6 +2741,10 @@
 
     ipcRenderer.on('speed-update', (event, speed) => {
       syncSpeedUI(speed);
+    });
+
+    ipcRenderer.on('speed-ui-update', (event, mode) => {
+      applySpeedUi(mode, false);
     });
 
     ipcRenderer.on('mute-update', (event, muted) => {
@@ -2481,6 +2806,10 @@
       document.getElementById('windowTitle').textContent = data.game.name;
       // 恢复上次选择的标签栏模式（侧边 / 顶栏），不回写配置
       setTabDisplayMode(data.tabDisplayMode === 'taskbar' ? 'taskbar' : 'sidebar', false);
+      // 静音 / 变速控件位置：在建标签前应用，避免首个标签漏静音
+      isMuted = data.muted === true;
+      syncMuteLabel();
+      applySpeedUi(data.speedUi === 'toolbar' ? 'toolbar' : 'panel', false);
 
       const initialAccount = data.account || null;
       let initialName = '窗口1';
@@ -2589,7 +2918,7 @@
     function computeRenderTarget(stageWidth) {
       const cw = Math.max(1, container ? container.clientWidth : window.innerWidth);
       const ch = Math.max(1, container ? container.clientHeight : window.innerHeight);
-      const stageW = Math.max(640, Math.min(1920, stageWidth || (renderConfig && renderConfig.width) || 1600));
+      const stageW = Math.max(640, Math.min(1920, stageWidth || (renderConfig && renderConfig.width) || 1792));
       const stageH = Math.round(stageW * 9 / 16);
       const raw = Math.max(cw / stageW, ch / stageH);
       const zoom = Math.max(1, Math.min(4, Math.ceil(raw * 8 - 1e-6) / 8));
@@ -2723,6 +3052,8 @@
       }
 
       if (action === 'escape') {
+        const about = document.getElementById('aboutModal');
+        if (about) { about.remove(); return; }
         const help = document.getElementById('helpModal');
         if (help) { help.remove(); return; }
         const modal = document.querySelector('.add-account-modal');
@@ -2770,6 +3101,17 @@
       root.style.setProperty('--btnBorder', c.btnBorder);
       root.style.setProperty('--separator', c.separator);
       root.style.setProperty('--accent', c.accent);
+      if (c.accent2) root.style.setProperty('--accent2', c.accent2);
+      if (c.accentText) root.style.setProperty('--accentText', c.accentText);
+      if (c.accentSoft) root.style.setProperty('--accentSoft', c.accentSoft);
+      if (c.accentSoft2) root.style.setProperty('--accentSoft2', c.accentSoft2);
+      if (c.shadowColor) root.style.setProperty('--shadowColor', c.shadowColor);
+      if (c.panelBg) root.style.setProperty('--panelBg', c.panelBg);
+      if (c.menuBg) root.style.setProperty('--menuBg', c.menuBg);
+      if (c.menuText) root.style.setProperty('--menuText', c.menuText);
+      if (typeof c.isDark === 'boolean') {
+        root.style.colorScheme = c.isDark ? 'dark' : 'light';
+      }
     }
 
     // 页面加载完成后请求游戏信息

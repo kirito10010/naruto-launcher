@@ -20,7 +20,9 @@
 //   GitHub 直连与加速代理保留为兜底。选源时并发拉取各源的 latest.yml，
 //   取**版本号最高**的那个；版本相同则缤纷云优先，其它源按探测速度从快到慢。
 //   这样即使某个镜像还没传新版本，用户也能从其它源拿到更新，不会卡住。
-const { app, BrowserWindow, ipcMain, screen, dialog, net } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, dialog, net, shell } = require('electron');
+const fs = require('fs');
+const path = require('path');
 const { autoUpdater } = require('electron-updater');
 
 const OWNER = 'kirito10010';
@@ -60,8 +62,11 @@ const NOTES_SOURCES = [
 const MAX_RETRY = 3;          // 下载换源重试次数上限
 const PROBE_TIMEOUT = 4000;   // 单源探测超时（electron-updater 内部 socket 超时是 60s，太长）
 const NOTES_TIMEOUT = 6000;   // 更新说明拉取超时
-const FALLBACK_NOTES = '有新版本可用，点击「立即更新」下载安装';
+const FALLBACK_NOTES = '有新版本可用，点击「前去下载」获取安装包';
 const WIN_WIDTH = 460;
+// 默认引导到网盘下载（内置更新走缤纷云有流量成本）
+const DOWNLOAD_PAGE = 'https://share.feijipan.com/s/y6yrf8U7';
+const SNOOZE_MS = 2 * 60 * 60 * 1000;   // 点「前去下载」后 2 小时内不再弹窗
 
 let log = () => {};
 let currentVersion = '';
@@ -82,6 +87,30 @@ let skipped = false;        // 用户点了「稍后提醒」
 let showError = false;      // 用户主动更新后才弹错误框
 let userUpdating = false;   // 用户已点过「立即更新」，不要再重复弹提示窗
 let errorHandled = false;   // 单次下载内只处理一次错误（downloadUpdate 的 reject 与 'error' 事件会重复触发）
+let snoozedUntil = 0;       // 点「前去下载」后的免打扰截止时间
+
+function snoozeFile() {
+  return path.join(app.getPath('userData'), 'update-snooze.json');
+}
+
+function loadSnooze() {
+  try {
+    const data = JSON.parse(fs.readFileSync(snoozeFile(), 'utf8'));
+    const t = Number(data && data.snoozeUntil) || 0;
+    if (t > Date.now()) {
+      snoozedUntil = t;
+      return;
+    }
+  } catch (e) { /* 文件不存在或损坏，按未 snooze 处理 */ }
+  snoozedUntil = 0;
+  try { if (fs.existsSync(snoozeFile())) fs.unlinkSync(snoozeFile()); } catch (e) { /* ignore */ }
+}
+
+function saveSnooze() {
+  try {
+    fs.writeFileSync(snoozeFile(), JSON.stringify({ snoozeUntil: snoozedUntil }), 'utf8');
+  } catch (e) { log('写入更新免打扰失败: ' + e.message, 'WARN'); }
+}
 
 // ---------- 工具 ----------
 // 生产环境 log 只落盘 WARN/ERROR；这里补一条开发模式可见的通道，方便验证更新流程
@@ -385,7 +414,7 @@ async function runCheck() {
 // ---------- 事件 ----------
 async function onUpdateAvailable(updateInfo) {
   info('发现新版本: ' + updateInfo.version);
-  if (skipped || downloaded || userUpdating) return;
+  if (skipped || downloaded || userUpdating || Date.now() < snoozedUntil) return;
 
   let notes = '';
   try { notes = (await notesPromise) || ''; } catch (e) { notes = ''; }
@@ -440,8 +469,6 @@ function onError(e) {
     retries++;
     orderPos++;
     feedIdx = feedOrder[orderPos];
-    // 第一次重试起改用全量下载：增量下载对 Range/旧 blockmap 有要求，失败就别再试
-    autoUpdater.disableDifferentialDownload = true;
     log('[update] 切换下载源重试 #' + retries + ' → ' + FEEDS[feedIdx].name + '（全量下载）', 'WARN');
     applyFeed(feedIdx);
     autoUpdater.checkForUpdates()
@@ -489,9 +516,10 @@ function init(opts) {
   }
 
   autoUpdater.autoDownload = false;   // 必须：否则弹窗前就偷偷下载，进度事件会丢
-  // 增量下载：只下变化的块（通常 3~10MB，比整包 67MB 快很多）。
-  // 若因代理/Range 失败，onError 的重试路径会切回全量下载。
-  autoUpdater.disableDifferentialDownload = false;
+  // 始终全量下载：差分包失败后会再下一次全量包，用户会看到「60~70MB + 144MB」两次下载。
+  // 内置更新已经降级为次要入口，直接全量更可预期。
+  autoUpdater.disableDifferentialDownload = true;
+  loadSnooze();
 
   ipcMain.on('update-window-height', (event, h) => {
     if (updateWindow && !updateWindow.isDestroyed()) {
@@ -504,6 +532,21 @@ function init(opts) {
   });
 
   ipcMain.on('update-action', (event, action) => {
+    if (action === 'download-site') {
+      // 引导到网盘下载：关闭弹窗并静默 2 小时
+      skipped = true;
+      snoozedUntil = Date.now() + SNOOZE_MS;
+      saveSnooze();
+      closeUpdateWindow();
+      info('用户选择前去下载，暂停更新提示至 ' + new Date(snoozedUntil).toLocaleString());
+      try {
+        const p = shell.openExternal(DOWNLOAD_PAGE);
+        if (p && p.catch) p.catch((e) => log('打开下载页失败: ' + e.message, 'WARN'));
+      } catch (e) {
+        log('打开下载页失败: ' + e.message, 'WARN');
+      }
+      return;
+    }
     if (action === 'later') {
       skipped = true;
       closeUpdateWindow();
@@ -514,7 +557,6 @@ function init(opts) {
       closeUpdateWindow();
       showError = true;
       retries = 0;
-      autoUpdater.disableDifferentialDownload = false;   // 新一轮下载先试增量
       startDownload();
     }
   });

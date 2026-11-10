@@ -171,14 +171,19 @@ const DEFAULT_SETTINGS = {
   forceGpu: true,
   softwareRender: false,
   highPriority: true,
-  flashQuality: 'high',
-  // 渲染分辨率（固定 16:9）：只决定游戏渲染像素，窗口大小与之无关；默认 1600×900
-  renderWidth: 1600,
+  flashQuality: 'low',
+  // 渲染分辨率（固定 16:9）：只决定游戏渲染像素，窗口大小与之无关；默认 1792×1008
+  renderWidth: 1792,
   renderSizeMigrated: '2.3.1',
   gameOpacity: 1,
-  renderDefault: '',
+  renderDefault: '2.3.2',
+  flashQualityDefault: '2.3.2',
   gameEntry: 'qqgame',
   uiScale: 0,
+  // 静音状态跨启动保持
+  muted: false,
+  // 变速控件位置：panel = 更多侧栏按钮组，toolbar = 顶栏下拉框
+  speedUi: 'panel',
   settingsResetId: SETTINGS_RESET_ID
 };
 
@@ -419,10 +424,10 @@ function normalizeCaptureMode(v) {
   return v === true ? 'stats' : 'off';   // 兼容老的 captureEnabled: true
 }
 
-// 游戏画面画质：high（抗锯齿，默认）/ medium / low（关闭抗锯齿，文字更锐利）
+// 游戏画面画质：low（默认，关闭抗锯齿，最省性能）/ medium / high（抗锯齿，最清晰）
 function normalizeFlashQuality(v) {
   if (v === 'low' || v === 'medium' || v === 'high') return v;
-  return 'high';
+  return 'low';
 }
 
 // preload 只能保证主 frame；QQ 游戏大厅入口把游戏放在 iframe 里，
@@ -459,12 +464,12 @@ function normalizeGameEntry(v) {
 // 渲染分辨率配置（固定 16:9）
 // 分辨率只决定游戏渲染像素（越低越省性能），渲染层再缩放到窗口铺满。
 // 游戏本身最大只到 1920×1080；只保留 5 个常用档位，从高到低排列。
-const RENDER_WIDTHS = [1920, 1600, 1440, 1280];
+const RENDER_WIDTHS = [1920, 1792, 1728, 1600];
 const RENDER_MIGRATION_ID = '2.3.1';
 
 function normalizeRenderWidth(v) {
   const n = parseInt(v, 10);
-  return RENDER_WIDTHS.indexOf(n) >= 0 ? n : 1600;
+  return RENDER_WIDTHS.indexOf(n) >= 0 ? n : 1792;
 }
 
 // 游戏窗口透明度：0.1 ~ 1（100% = 不透明）
@@ -507,6 +512,18 @@ const CAPTURE_MODE =
   normalizeCaptureMode(
     EARLY_CONFIG.captureMode !== undefined ? EARLY_CONFIG.captureMode : EARLY_CONFIG.captureEnabled
   );
+
+// 本次运行实际使用的抓包模式（用于 UI 展示）。
+// 配置里的 captureMode 在启动时消费一次后立即复位为 off，避免下次启动继续抓包。
+let captureModeForUi = CAPTURE_MODE;
+function consumeCaptureModeOnce() {
+  if (CAPTURE_MODE === 'off') return;
+  captureModeForUi = CAPTURE_MODE;
+  config.captureMode = 'off';
+  config.captureEnabled = false;
+  saveConfig();
+  log('[capture] 本次以 ' + CAPTURE_MODE + ' 模式启动，已复位为关闭（下次启动不再抓包）');
+}
 
 let launcherWindow = null;
 let gameWindows = [];
@@ -561,20 +578,27 @@ let isAudioMuted = false;
 
 let config = Object.assign({}, DEFAULT_SETTINGS);
 
-// 游戏优先：把本应用的 Browser / 渲染 / GPU / Flash 插件进程设为高优先级。
-// 只用到 HIGH（非 Realtime），避免抢占系统输入、音频导致假死。
+// 游戏优先：整体设为 ABOVE_NORMAL（不是 HIGH），避免多开时所有进程互相抢占；
+// 非活跃标签的渲染进程会单独降到 NORMAL（见 set-tab-priority）。
+const PRIORITY_ACTIVE = (os.constants.priority && os.constants.priority.PRIORITY_ABOVE_NORMAL) || -7;
+const PRIORITY_IDLE = (os.constants.priority && os.constants.priority.PRIORITY_NORMAL) || 0;
+const parkedProcessPids = new Set();
+
+function setProcessPriority(pid, level) {
+  try { os.setPriority(pid, level); } catch (e) { /* 进程可能已退出/无权限 */ }
+}
+
 function applyProcessPriority() {
   if (process.platform !== 'win32' || typeof os.setPriority !== 'function') return;
-  const priority = (config.highPriority !== false)
-    ? (os.constants.priority && os.constants.priority.PRIORITY_HIGH) || -14
-    : (os.constants.priority && os.constants.priority.PRIORITY_NORMAL) || 0;
+  const base = (config.highPriority !== false) ? PRIORITY_ACTIVE : PRIORITY_IDLE;
   const pids = new Set();
   try { pids.add(process.pid); } catch (e) {}
   try {
     app.getAppMetrics().forEach((m) => { if (m && m.pid) pids.add(m.pid); });
   } catch (e) { /* ignore */ }
   for (const pid of pids) {
-    try { os.setPriority(pid, priority); } catch (e) { /* 进程可能已退出/无权限 */ }
+    // 已停放到后台的渲染进程保持 NORMAL，避免 15 秒补设时又被抬回高优先级
+    setProcessPriority(pid, parkedProcessPids.has(pid) ? PRIORITY_IDLE : base);
   }
 }
 
@@ -837,6 +861,8 @@ function migrateAccountsByZone() {
         entry.lastZoneId = '';
       }
       entry.id = nextId(a.id, entry.lastZoneId || 'default', true);
+      // 历史数据里可能存在重复 id（早期用 Date.now 生成），这里顺带修正并落盘
+      if (entry.id !== String(a.id || '')) changed = true;
       out.push(entry);
       if (map) changed = true;
       continue;
@@ -991,9 +1017,22 @@ function flushAccountSaveSync() {
   }
 }
 
+// 账号 id 必须全局唯一：同一毫秒连续添加时仅用 Date.now 会撞车，
+// 撞车后按 id 查找/拖动排序都会命中错误账号（表现为进入别的账号、QQ 校验失败）。
+let accountIdSeq = 0;
+function nextAccountId() {
+  const existing = new Set(accounts.map((a) => String(a.id)));
+  let id = 'account-' + Date.now();
+  while (existing.has(id)) {
+    accountIdSeq++;
+    id = 'account-' + Date.now() + '-' + accountIdSeq;
+  }
+  return id;
+}
+
 function addAccount(qq, password, windowName) {
   const account = {
-    id: 'account-' + Date.now(),
+    id: nextAccountId(),
     qq: qq,
     qqPwd: password || '',
     windowName: windowName || ''
@@ -1004,12 +1043,12 @@ function addAccount(qq, password, windowName) {
 }
 
 function removeAccount(accountId) {
-  accounts = accounts.filter(a => a.id !== accountId);
+  accounts = accounts.filter((a) => String(a.id) !== String(accountId));
   saveAccounts();
 }
 
 function updateAccount(accountId, qq, password, windowName) {
-  const account = accounts.find(a => a.id === accountId);
+  const account = accounts.find((a) => String(a.id) === String(accountId));
   if (account) {
     if (qq && String(account.qq) !== String(qq)) {
       delete account.credential;
@@ -1092,10 +1131,12 @@ function pickAccountCredential(account, zoneId) {
   if (!account) return null;
   const map = account.credentials && typeof account.credentials === 'object' ? account.credentials : {};
   const key = resolveAccountZoneId(account, zoneId);
-  if (key && map[key]) return map[key].login_url ? map[key] : null;
-  if (account.credential && account.credential.login_url) return account.credential;
+  // 软过期：只要还有 skey / login_url 就交给服务器判断，cookie 到期不代表会话一定失效
+  const usable = (c) => (c && c.login_url && c.skey) ? c : null;
+  if (key && map[key]) return usable(map[key]);
+  if (account.credential) return usable(account.credential);
   const zones = getAccountZones(account);
-  return zones.length ? zones[0] : null;
+  return zones.length ? usable(zones[0]) : null;
 }
 
 function pickAccountForZone(account, zoneId) {
@@ -1118,6 +1159,14 @@ function broadcastAccountsChanged() {
   for (const gw of gameWindows) {
     try {
       if (gw && gw.win && !gw.win.isDestroyed()) gw.win.webContents.send('accounts-changed');
+    } catch (e) { /* ignore */ }
+  }
+}
+
+function broadcastGameWindows(channel, payload) {
+  for (const gw of gameWindows) {
+    try {
+      if (gw && gw.win && !gw.win.isDestroyed()) gw.win.webContents.send(channel, payload);
     } catch (e) { /* ignore */ }
   }
 }
@@ -1256,6 +1305,10 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
   const ses = require('electron').session.fromPartition(partition);
   // 没有真实到期时间就写成会话 cookie，不再伪造 7 天
   const expSec = cred.expires_at ? Math.round(new Date(cred.expires_at).getTime() / 1000) : 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  // 已过期的 cookie 不再写 expirationDate，按会话 cookie 注入：
+  // 客户端不会提前丢弃，是否真正有效交给服务器判断（软过期）
+  const validExpSec = expSec > nowSec ? expSec : 0;
   const expectedUin = normalizeUinValue(cred.uin);
   const list = Array.isArray(cred.cookies) ? cred.cookies : [];
   let written = 0;
@@ -1281,7 +1334,8 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
       secure: !!c.secure,
       httpOnly: !!c.httpOnly
     };
-    const exp = c.expirationDate || expSec;
+    const rawExp = c.expirationDate || expSec;
+    const exp = rawExp > nowSec ? rawExp : 0;
     if (exp) cookie.expirationDate = exp;
     try {
       await ses.cookies.set(cookie);
@@ -1299,7 +1353,7 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
   // 再补 pt2gguin（充值页走 xui.ptlogin2.qq.com，缺它会被要求重新登录）。
   const setCookie = async (url, domain, name, value) => {
     const cookie = { url: url, name: name, value: value, domain: domain, path: '/', secure: false, httpOnly: false };
-    if (expSec) cookie.expirationDate = expSec;
+    if (validExpSec) cookie.expirationDate = validExpSec;
     try {
       await ses.cookies.set(cookie);
       written++;
@@ -1338,7 +1392,7 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
 });
 
 ipcMain.handle('clear-credential', (event, accountId, zoneId) => {
-  const account = accounts.find((a) => a.id === accountId);
+  const account = accounts.find((a) => String(a.id) === String(accountId));
   if (!account) return false;
   const old = account.credential || {};
   const key = String(zoneId || old.zone_id || 'default');
@@ -1361,7 +1415,7 @@ ipcMain.handle('clear-credential', (event, accountId, zoneId) => {
 });
 
 ipcMain.on('set-account-zone', (event, accountId, zoneId) => {
-  const account = accounts.find((a) => a.id === accountId);
+  const account = accounts.find((a) => String(a.id) === String(accountId));
   if (!account) return;
   const key = String(zoneId || '');
   if (!key) return;
@@ -1376,7 +1430,7 @@ ipcMain.on('set-account-zone', (event, accountId, zoneId) => {
 
 // 凭证被判定失效：保留 login_url / cookie / 区服，只打标记，重新登录后抓取会自动清掉
 ipcMain.handle('mark-credential-expired', (event, accountId, zoneId) => {
-  const account = accounts.find((a) => a.id === accountId);
+  const account = accounts.find((a) => String(a.id) === String(accountId));
   if (!account || !account.credential || !account.credential.login_url) return false;
   const key = String(zoneId || account.credential.zone_id || 'default');
   if (String(account.credential.zone_id || 'default') !== key) return false;
@@ -1415,6 +1469,8 @@ function loadConfig() {
       if (config.diskCache === undefined) config.diskCache = true;
       if (config.flashChoice === undefined) config.flashChoice = FLASH_DEFAULT_CHOICE;
       if (config.tabDisplayMode !== 'taskbar') config.tabDisplayMode = 'sidebar';
+      if (config.speedUi !== 'toolbar') config.speedUi = 'panel';
+      isAudioMuted = config.muted === true;
       // 1.12.1 一次性迁移：所有用户（包括手动选过国内版 34 的）统一重置为国际版 32
       if (config.flashMigrated !== FLASH_MIGRATION_ID) {
         config.flashChoice = FLASH_DEFAULT_CHOICE;
@@ -1443,10 +1499,16 @@ function loadConfig() {
     needSave = true;
     log('渲染配置已迁移为「16:9 固定分辨率」');
   }
-  // 默认渲染分辨率调整为 1600×900：老配置里仍是 1920 的跟随一次（用户手动选过的其他档位不动）
-  if (config.renderDefault !== '2.3.1') {
-    if (config.renderWidth === 1920) config.renderWidth = 1600;
-    config.renderDefault = '2.3.1';
+  // 2.3.2 默认值调整：渲染分辨率改为 1792×1008，画质默认低
+  // 只迁移仍停留在旧默认值（1920 / 1600 / 高）的配置，用户手动选过的其他档位不动
+  if (config.renderDefault !== '2.3.2') {
+    if (config.renderWidth === 1920 || config.renderWidth === 1600) config.renderWidth = 1792;
+    config.renderDefault = '2.3.2';
+    needSave = true;
+  }
+  if (config.flashQualityDefault !== '2.3.2') {
+    if (config.flashQuality === 'high') config.flashQuality = 'low';
+    config.flashQualityDefault = '2.3.2';
     needSave = true;
   }
   config.renderWidth = normalizeRenderWidth(config.renderWidth);
@@ -1723,6 +1785,33 @@ app.on('child-process-gone', (event, details) => {
 
 
 // 下发给游戏窗口 / 4399 窗口的主题颜色（单一来源，两处不再各自维护主题表）
+function hexToRgba(hex, alpha) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return 'rgba(0,0,0,' + alpha + ')';
+  const n = parseInt(m[1], 16);
+  return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + alpha + ')';
+}
+
+// 与白色混合，ratio 越大越浅：用于降低主题色饱和度，避免按钮过于浓重
+function mixWhite(hex, ratio) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = Math.round(((n >> 16) & 255) * (1 - ratio) + 255 * ratio);
+  const g = Math.round(((n >> 8) & 255) * (1 - ratio) + 255 * ratio);
+  const b = Math.round((n & 255) * (1 - ratio) + 255 * ratio);
+  return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+// 判断颜色是否为浅色（用于决定菜单/控件用深色还是浅色方案）
+function isLightHex(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return true;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150;
+}
+
 function getThemeColors() {
   const t = THEMES[currentTheme] || THEMES.mint;
   return {
@@ -1736,6 +1825,18 @@ function getThemeColors() {
     btnBorder: t.toolbarBtnBorder,
     separator: t.toolbarSep,
     accent: t.accent,
+    accent2: t.accent2,
+    accentText: t.accentText,
+    accentSoft: hexToRgba(t.accent, 0.10),
+    accentSoft2: hexToRgba(t.accent, 0.18),
+    accentGrad: 'linear-gradient(135deg,' + mixWhite(t.accent, 0.10) + ',' + mixWhite(t.accent2, 0.06) + ')',
+    shadowColor: hexToRgba(t.accent, 0.16),
+    panelBg: t.panel,
+    // 下拉菜单等需要实色背景，避免暗色主题下白底白字
+    menuBg: isLightHex(t.text) ? mixWhite(t.winBg, 0.06) : '#ffffff',
+    menuText: t.text,
+    isDark: isLightHex(t.text),
+    hover: t.hover,
     gradient: t.bg
   };
 }
@@ -2681,6 +2782,12 @@ function createLauncherWindow() {
     --accent: ${T.accent};
     --accent2: ${T.accent2};
     --accentText: ${T.accentText};
+    --accentSoft: ${hexToRgba(T.accent, 0.10)};
+    --accentSoft2: ${hexToRgba(T.accent, 0.18)};
+    --shadowColor: ${hexToRgba(T.accent, 0.16)};
+    --menuBg: ${isLightHex(T.text) ? mixWhite(T.winBg, 0.06) : '#ffffff'};
+    --menuText: ${T.text};
+    color-scheme: ${isLightHex(T.text) ? 'dark' : 'light'};
     --hover: ${T.hover};
     --shadow: ${T.shadow};
   }
@@ -2699,6 +2806,8 @@ function createLauncherWindow() {
     padding:0 6px 0 14px;
     -webkit-app-region:drag; user-select:none;
   }
+  /* 设置面板打开时取消标题栏拖拽，否则点击标题栏会被系统当成拖窗口，收不到点击事件 */
+  body.sheet-open .titlebar { -webkit-app-region:no-drag; }
   .tb-left { display:flex; align-items:center; gap:9px; }
   .tb-logo { width:24px; height:24px; border-radius:6px; display:block; }
   .tb-title { font-size:13.5px; font-weight:600; letter-spacing:.3px; }
@@ -2739,13 +2848,13 @@ function createLauncherWindow() {
   .gc-online b { font-weight:600; color:var(--text); }
   .quick { margin-top:auto; display:flex; gap:10px; padding-bottom:8px; }
   .pill {
-    flex:1; padding:11px; border:none; border-radius:12px; cursor:pointer;
-    font-size:12.5px; font-weight:600; color:var(--accentText);
-    background:linear-gradient(135deg, var(--accent), var(--accent2));
-    box-shadow:0 5px 14px var(--shadow);
-    transition:transform .16s, filter .16s;
+    flex:1; padding:11px; border:1px solid var(--accentSoft2); border-radius:12px; cursor:pointer;
+    font-size:12.5px; font-weight:600; color:var(--accent);
+    background:var(--panel);
+    box-shadow:0 2px 8px var(--shadowColor);
+    transition:background .16s, transform .16s, border-color .16s;
   }
-  .pill:hover { transform:translateY(-1px); filter:brightness(1.05); }
+  .pill:hover { background:var(--accentSoft); transform:translateY(-1px); }
   .pill:active { transform:translateY(0); }
   /* 底栏 */
   .bottombar {
@@ -2773,21 +2882,26 @@ function createLauncherWindow() {
     background:var(--panel);
     -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
     border-top-left-radius:20px; border-top-right-radius:20px;
-    padding:14px 18px 20px;
+    padding:14px 16px 18px;
     box-shadow:0 -8px 30px rgba(0,0,0,.20);
     transform:translateY(110%);
     transition:transform .28s cubic-bezier(.2,.8,.2,1);
   }
   .sheet.open { transform:translateY(0); }
-  .sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
-  .sheet-head span { font-size:14px; font-weight:700; }
+  .sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  .sheet-title { display:flex; align-items:center; gap:9px; font-size:14px; font-weight:700; }
+  .sheet-ico {
+    width:26px; height:26px; border-radius:8px; flex:0 0 26px;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--accentSoft); color:var(--accent); font-size:13px;
+  }
   .sheet-close {
     border:none; background:transparent; color:var(--sub);
     font-size:14px; cursor:pointer; width:28px; height:28px; border-radius:8px;
   }
   .sheet-close:hover { background:var(--hover); color:var(--text); }
   .sheet-body {
-    max-height:70vh;
+    max-height:76vh;
     overflow-y:auto;
     padding-right:4px;
     scrollbar-width:thin;
@@ -2807,34 +2921,92 @@ function createLauncherWindow() {
   }
   .sheet-body::-webkit-scrollbar-button { display:none; width:0; height:0; }
   .sheet-body::-webkit-scrollbar-corner { background:transparent; }
-  .sec-title { font-size:11.5px; color:var(--sub); margin:12px 0 8px; font-weight:600; }
+  .sec-title {
+    display:flex; align-items:center; gap:6px;
+    font-size:11px; color:var(--sub); margin:14px 2px 7px; font-weight:600;
+    letter-spacing:.4px;
+  }
+  .sec-title::before {
+    content:''; width:4px; height:4px; border-radius:50%; background:var(--accent);
+    flex:0 0 4px;
+  }
   .sec-title:first-child { margin-top:0; }
-  .field-label { font-size:11.5px; font-weight:600; color:var(--sub); margin:10px 0 6px; }
+  .sheet-group {
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:14px;
+    padding:10px 12px;
+  }
+  .field-label { font-size:11.5px; font-weight:600; color:var(--sub); margin:10px 2px 6px; }
+  .sheet-group .field-label:first-child { margin-top:0; }
   .theme-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
   .theme-card {
     height:46px; border-radius:12px; cursor:pointer; position:relative;
     border:2px solid transparent; transition:border-color .18s, box-shadow .18s;
   }
   .theme-card.active { border-color:var(--accent); box-shadow:0 0 0 3px var(--shadow); }
+  .theme-card.active::after {
+    content:'\\2713';
+    position:absolute; top:4px; right:6px;
+    width:14px; height:14px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-size:9px; font-weight:700;
+    background:var(--accent); color:var(--accentText);
+  }
   .theme-card span {
     position:absolute; left:0; right:0; bottom:4px; text-align:center;
     font-size:10px; color:#333; text-shadow:0 1px 2px rgba(255,255,255,.7);
   }
   /* 暗色主题卡片：标签改用浅色，否则看不见 */
   .theme-card.dark span { color:#e9eef5; text-shadow:0 1px 2px rgba(0,0,0,.65); }
-  .sel {
-    width:100%; padding:10px 12px; font-size:12.5px; cursor:pointer;
+  /* 原生 select 仅作为数据源，界面用下面自绘控件 */
+  .sel { display:none; }
+  .sel-wrap { position:relative; flex:1; min-width:0; }
+  .sel-btn {
+    width:100%; min-height:38px; padding:0 12px;
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    font-size:12.5px; cursor:pointer; text-align:left;
     color:var(--text); background:var(--hover);
     border:1px solid var(--border); border-radius:10px; outline:none;
+    transition:border-color .18s, background .18s;
   }
+  .sel-btn:hover { border-color:var(--accentSoft2); }
+  .sel-wrap.open .sel-btn { border-color:var(--accent); }
+  .sel-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sel-arrow {
+    flex:0 0 auto; width:0; height:0;
+    border-left:4px solid transparent; border-right:4px solid transparent;
+    border-top:5px solid var(--sub);
+    transition:transform .18s;
+  }
+  .sel-wrap.open .sel-arrow { transform:rotate(180deg); }
+  .sel-menu {
+    position:fixed; left:0; top:0; width:200px;
+    background:var(--menuBg); color:var(--menuText);
+    border:1px solid var(--border); border-radius:12px;
+    padding:4px; display:none; z-index:9999;
+    max-height:210px; overflow-y:auto;
+    box-shadow:0 12px 28px rgba(0,0,0,.28);
+  }
+  .sel-menu.open { display:block; }
+  .sel-group {
+    padding:6px 8px 3px; font-size:10px; color:var(--sub); font-weight:600;
+  }
+  .sel-opt {
+    padding:8px 9px; border-radius:8px; font-size:12.5px;
+    color:var(--menuText); cursor:pointer; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis;
+  }
+  .sel-opt:hover { background:var(--hover); }
+  .sel-opt.active { background:var(--accentSoft); color:var(--accent); font-weight:600; }
   /* 下拉框 + 右侧「说明」入口 */
   .sel-row { display:flex; gap:8px; align-items:stretch; }
-  .sel-row .sel { flex:1; min-width:0; }
+  .sel-row .sel-wrap { flex:1; min-width:0; }
   .info-btn {
-    flex:0 0 auto; min-height:28px; padding:4px 12px; border-radius:10px; cursor:pointer;
-    font-size:12px; font-weight:600; white-space:nowrap;
-    color:var(--accent); background:var(--hover);
-    border:1px solid var(--border);
+    flex:0 0 auto; min-height:28px; padding:4px 12px; border-radius:999px; cursor:pointer;
+    font-size:11.5px; font-weight:600; white-space:nowrap;
+    color:var(--accent); background:var(--accentSoft);
+    border:1px solid var(--accentSoft2);
     transition:background .18s, color .18s, border-color .18s;
   }
   .info-btn:hover { background:var(--accent); color:var(--accentText); border-color:transparent; }
@@ -2851,7 +3023,7 @@ function createLauncherWindow() {
     content:''; position:absolute; width:18px; height:18px; left:2px; top:2px;
     background:#fff; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:.2s;
   }
-  .switch input:checked + .track { background:linear-gradient(135deg, var(--accent), var(--accent2)); border-color:transparent; }
+  .switch input:checked + .track { background:var(--accent); border-color:transparent; }
   .switch input:checked + .track::before { transform:translateX(20px); }
   .guide { font-size:11.5px; color:var(--sub); line-height:1.75; }
   .guide ol { margin:6px 0 0 16px; padding:0; }
@@ -2864,12 +3036,18 @@ function createLauncherWindow() {
     opacity:0; pointer-events:none; transition:opacity .22s;
   }
   .help-mask.open { opacity:1; pointer-events:auto; }
+  /* 设置面板打开时，盖住标题栏的点击层：标题栏是系统拖拽区，只能靠独立元素接管点击 */
+  .sheet-top-catch {
+    position:fixed; top:0; left:0; right:0; height:44px;
+    z-index:45; display:none; -webkit-app-region:no-drag;
+  }
+  body.sheet-open .sheet-top-catch { display:block; }
+  body.sheet-open .tb-actions { position:relative; z-index:46; }
   .help-card {
     position:fixed; z-index:60; left:50%; top:50%;
     width:min(320px, 88vw); max-height:70vh;
     display:flex; flex-direction:column; padding:14px 16px 16px;
-    background:var(--panel);
-    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
+    background:var(--menuBg);
     border:1px solid var(--border); border-radius:16px;
     box-shadow:0 12px 36px rgba(0,0,0,.28);
     transform:translate(-50%,-46%) scale(.96); opacity:0; pointer-events:none;
@@ -2878,7 +3056,11 @@ function createLauncherWindow() {
   .help-card.open { transform:translate(-50%,-50%) scale(1); opacity:1; pointer-events:auto; }
   .help-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
   .help-head span { font-size:13.5px; font-weight:700; }
-  .help-body { overflow-y:auto; padding-right:4px; scrollbar-width:thin; }
+  .help-body { overflow-y:auto; padding-right:4px; scrollbar-width:thin; color:var(--text); }
+  /* 关于/说明正文：提高字号与对比度，避免半透明底导致发虚 */
+  .help-body.guide, .help-body .guide {
+    font-size:12.5px; color:var(--text); line-height:1.75; text-rendering:geometricPrecision;
+  }
   .help-body::-webkit-scrollbar { width:8px; }
   .help-body::-webkit-scrollbar-track { background:transparent; }
   .help-body::-webkit-scrollbar-thumb {
@@ -2941,83 +3123,94 @@ function createLauncherWindow() {
     <span class="ver">v${CURRENT_VERSION} · <span class="about-link" id="aboutLink">关于</span></span>
   </footer>
 
+  <div class="sheet-top-catch" id="sheetTopCatch"></div>
   <div class="sheet-mask" id="sheetMask"></div>
   <section class="sheet" id="sheet">
     <div class="sheet-head">
-      <span>设置</span>
+      <div class="sheet-title"><span class="sheet-ico">&#9881;</span><span>设置</span></div>
       <button class="sheet-close" id="btnSheetClose">&#10005;</button>
     </div>
     <div class="sheet-body">
       <div class="sec-title">主题</div>
-      <div class="theme-grid" id="themeGrid"></div>
+      <div class="sheet-group">
+        <div class="theme-grid" id="themeGrid"></div>
+      </div>
 
       <div class="sec-title">游戏</div>
-      <div class="field-label">Flash 版本</div>
-      <div class="sel-row">
-        <select class="sel" id="flashSelect" onchange="changeFlash(this.value)">
-          <option value="system">国内版 34.0.0.376（默认）</option>
-          <option value="bundled">国际版 32.0.0.344</option>
-        </select>
-        <button class="info-btn" onclick="openHelp('flash')" title="Flash 版本说明">说明</button>
-      </div>
-      <div class="field-label">游戏入口</div>
-      <div class="sel-row">
-        <select class="sel" id="gameEntrySel" onchange="changeGameEntry(this.value)">
-          <option value="qqgame">QQ游戏大厅（默认）</option>
-          <option value="official">官网</option>
-        </select>
-        <button class="info-btn" onclick="openHelp('gameEntry')" title="游戏入口说明">说明</button>
+      <div class="sheet-group">
+        <div class="field-label">Flash 版本</div>
+        <div class="sel-row">
+          <select class="sel" id="flashSelect" onchange="changeFlash(this.value)">
+            <option value="system">国内版 34.0.0.376（默认）</option>
+            <option value="bundled">国际版 32.0.0.344</option>
+          </select>
+          <button class="info-btn" onclick="openHelp('flash')" title="Flash 版本说明">说明</button>
+        </div>
+        <div class="field-label">游戏入口</div>
+        <div class="sel-row">
+          <select class="sel" id="gameEntrySel" onchange="changeGameEntry(this.value)">
+            <option value="qqgame">QQ游戏大厅（默认）</option>
+            <option value="official">官网</option>
+          </select>
+          <button class="info-btn" onclick="openHelp('gameEntry')" title="游戏入口说明">说明</button>
+        </div>
       </div>
 
       <div class="sec-title">画面</div>
-      <div class="field-label">画面画质</div>
-      <div class="sel-row">
-        <select class="sel" id="qualitySel" onchange="changeFlashQuality(this.value)">
-          <option value="high">高（默认）</option>
-          <option value="medium">中</option>
-          <option value="low">低</option>
-        </select>
-        <button class="info-btn" onclick="openHelp('quality')" title="游戏画面画质说明">说明</button>
-      </div>
-      <div class="field-label">渲染分辨率</div>
-      <div class="sel-row">
-        <select class="sel" id="renderModeSel" onchange="changeRenderMode(this.value)"></select>
-        <button class="info-btn" onclick="openHelp('render')" title="渲染分辨率说明">说明</button>
+      <div class="sheet-group">
+        <div class="field-label">画面画质</div>
+        <div class="sel-row">
+          <select class="sel" id="qualitySel" onchange="changeFlashQuality(this.value)">
+            <option value="low">低（默认）</option>
+            <option value="medium">中</option>
+            <option value="high">高</option>
+          </select>
+          <button class="info-btn" onclick="openHelp('quality')" title="游戏画面画质说明">说明</button>
+        </div>
+        <div class="field-label">渲染分辨率</div>
+        <div class="sel-row">
+          <select class="sel" id="renderModeSel" onchange="changeRenderMode(this.value)"></select>
+          <button class="info-btn" onclick="openHelp('render')" title="渲染分辨率说明">说明</button>
+        </div>
       </div>
 
       <div class="sec-title">性能</div>
-      <div class="row">
-        <span class="row-label">强制启用 GPU</span>
-        <button class="info-btn" onclick="openHelp('gpu')" title="强制启用 GPU 说明">说明</button>
-        <label class="switch">
-          <input type="checkbox" id="gpuChk" onchange="toggleForceGpu(this.checked)">
-          <span class="track"></span>
-        </label>
-      </div>
-      <div class="row">
-        <span class="row-label">兼容模式</span>
-        <button class="info-btn" onclick="openHelp('software')" title="兼容模式说明">说明</button>
-        <label class="switch">
-          <input type="checkbox" id="swChk" onchange="toggleSoftwareRender(this.checked)">
-          <span class="track"></span>
-        </label>
+      <div class="sheet-group">
+        <div class="row" style="margin-top:0">
+          <span class="row-label">强制启用 GPU</span>
+          <button class="info-btn" onclick="openHelp('gpu')" title="强制启用 GPU 说明">说明</button>
+          <label class="switch">
+            <input type="checkbox" id="gpuChk" onchange="toggleForceGpu(this.checked)">
+            <span class="track"></span>
+          </label>
+        </div>
+        <div class="row">
+          <span class="row-label">兼容模式</span>
+          <button class="info-btn" onclick="openHelp('software')" title="兼容模式说明">说明</button>
+          <label class="switch">
+            <input type="checkbox" id="swChk" onchange="toggleSoftwareRender(this.checked)">
+            <span class="track"></span>
+          </label>
+        </div>
       </div>
 
       <div class="sec-title">抓包</div>
-      <div class="sel-row">
-        <select class="sel" id="captureModeSel" onchange="changeCaptureMode(this.value)">
-          <option value="off">关闭</option>
-          <option value="stats">组织统计（Excel）</option>
-          <option value="full">全量抓包</option>
-          <option value="quiz">题库抓包（忍者检测）</option>
-          <option value="miao">题库抓包（喵问答）</option>
-          <option value="shop">商城特惠</option>
-        </select>
-        <button class="info-btn" onclick="openHelp('capture')" title="抓包模式说明">说明</button>
-      </div>
-      <div class="row">
-        <span class="row-label">抓包缓存<span class="row-hint" id="capInfo">统计中…</span></span>
-        <button class="info-btn" onclick="clearCaptures()" title="删除已抓取的 netlog 文件">清理</button>
+      <div class="sheet-group">
+        <div class="sel-row">
+          <select class="sel" id="captureModeSel" onchange="changeCaptureMode(this.value)">
+            <option value="off">关闭</option>
+            <option value="stats">组织统计（Excel）</option>
+            <option value="full">全量抓包</option>
+            <option value="quiz">题库抓包（忍者检测）</option>
+            <option value="miao">题库抓包（喵问答）</option>
+            <option value="shop">商城特惠</option>
+          </select>
+          <button class="info-btn" onclick="openHelp('capture')" title="抓包模式说明">说明</button>
+        </div>
+        <div class="row">
+          <span class="row-label">抓包缓存<span class="row-hint" id="capInfo">统计中…</span></span>
+          <button class="info-btn" onclick="clearCaptures()" title="删除已抓取的 netlog 文件">清理</button>
+        </div>
       </div>
     </div>
   </section>
@@ -3070,8 +3263,28 @@ function createLauncherWindow() {
       r.setProperty('--accent', th.accent);
       r.setProperty('--accent2', th.accent2);
       r.setProperty('--accentText', th.accentText);
+      var toRgba = function (hex, a) {
+        var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+        if (!m) return 'rgba(0,0,0,' + a + ')';
+        var n = parseInt(m[1], 16);
+        return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+      };
+      r.setProperty('--accentSoft', toRgba(th.accent, 0.10));
+      r.setProperty('--accentSoft2', toRgba(th.accent, 0.18));
+      r.setProperty('--shadowColor', toRgba(th.accent, 0.16));
+      var isLight = function (hex) {
+        var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+        if (!m) return true;
+        var n = parseInt(m[1], 16);
+        return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150;
+      };
+      var darkTheme = isLight(th.text);
+      r.setProperty('color-scheme', darkTheme ? 'dark' : 'light');
+      r.setProperty('--menuBg', darkTheme ? mix(th.winBg, '#ffffff', 0.06) : '#ffffff');
+      r.setProperty('--menuText', th.text);
       r.setProperty('--hover', th.hover);
       r.setProperty('--shadow', th.shadow);
+      closeSelectMenus();
       const cards = document.querySelectorAll('.theme-card');
       for (let i = 0; i < cards.length; i++) {
         cards[i].classList.toggle('active', cards[i].dataset.theme === t);
@@ -3086,6 +3299,19 @@ function createLauncherWindow() {
       const n = parseInt(m[1], 16);
       const r = (n >> 16) & 255, g2 = (n >> 8) & 255, b = n & 255;
       return (0.299 * r + 0.587 * g2 + 0.114 * b) < 140;
+    }
+
+    // 与指定颜色混合，用于从主题色派生实色菜单背景
+    function mix(hex, target, ratio) {
+      const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+      const t = /^#?([0-9a-f]{6})$/i.exec(String(target || ''));
+      if (!m || !t) return hex;
+      const a = parseInt(m[1], 16), b = parseInt(t[1], 16);
+      const ch = function (shift) {
+        const x = (a >> shift) & 255, y = (b >> shift) & 255;
+        return Math.round(x * (1 - ratio) + y * ratio);
+      };
+      return '#' + [ch(16), ch(8), ch(0)].map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
     }
 
     (function buildThemeGrid() {
@@ -3108,9 +3334,153 @@ function createLauncherWindow() {
     function openSheet() {
       sheet.classList.add('open');
       mask.classList.add('open');
+      document.body.classList.add('sheet-open');
       refreshStorageInfo();
+      syncSelectLabels();
     }
-    function closeSheet() { sheet.classList.remove('open'); mask.classList.remove('open'); }
+    function closeSheet() {
+      sheet.classList.remove('open');
+      mask.classList.remove('open');
+      document.body.classList.remove('sheet-open');
+      closeSelectMenus();
+    }
+    // 点设置面板以外的任何位置（包括标题栏）都关闭面板
+    document.addEventListener('mousedown', function (e) {
+      if (!sheet.classList.contains('open')) return;
+      if (sheet.contains(e.target)) return;
+      // 自绘下拉的菜单挂在 body 上，点选项不算“面板外”
+      if (openSelectMenu && openSelectMenu.contains(e.target)) return;
+      if (helpMask && helpMask.classList.contains('open')) return;
+      closeSheet();
+    }, true);
+    // 标题栏是系统拖拽区，事件到不了 DOM：用独立点击层接管
+    var sheetTopCatch = document.getElementById('sheetTopCatch');
+    if (sheetTopCatch) {
+      sheetTopCatch.addEventListener('mousedown', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (helpMask && helpMask.classList.contains('open')) {
+          closeHelp();
+          return;
+        }
+        closeSheet();
+      });
+    }
+
+    // ---------- 自绘下拉框（避开系统白底下白字，统一主题样式） ----------
+    var openSelectWrap = null;
+    var openSelectMenu = null;
+    function closeSelectMenus() {
+      if (openSelectMenu) openSelectMenu.classList.remove('open');
+      if (openSelectWrap) openSelectWrap.classList.remove('open');
+      openSelectWrap = null;
+      openSelectMenu = null;
+    }
+    function placeSelectMenu(btn, menu) {
+      var r = btn.getBoundingClientRect();
+      menu.style.left = Math.round(r.left) + 'px';
+      menu.style.width = Math.round(r.width) + 'px';
+      menu.style.top = '0px';
+      menu.classList.add('open');
+      var mh = menu.offsetHeight || 0;
+      var below = window.innerHeight - r.bottom - 8;
+      var top = (below < mh && r.top > mh + 8) ? (r.top - mh - 6) : (r.bottom + 6);
+      menu.style.top = Math.round(top) + 'px';
+    }
+    function syncSelectLabels() {
+      Array.prototype.forEach.call(document.querySelectorAll('select.sel'), function (sel) {
+        if (!sel.__selWrap) return;
+        var label = sel.__selWrap.querySelector('.sel-label');
+        var opt = sel.options[sel.selectedIndex];
+        if (label) label.textContent = opt ? opt.textContent : '';
+      });
+    }
+    function enhanceSelect(sel) {
+      if (sel.__selWrap) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'sel-wrap';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sel-btn';
+      var label = document.createElement('span');
+      label.className = 'sel-label';
+      var arrow = document.createElement('span');
+      arrow.className = 'sel-arrow';
+      btn.appendChild(label);
+      btn.appendChild(arrow);
+      var menu = document.createElement('div');
+      menu.className = 'sel-menu';
+      wrap.appendChild(btn);
+      sel.parentNode.insertBefore(wrap, sel);
+      document.body.appendChild(menu);
+      sel.__selWrap = wrap;
+
+      function refreshLabel() {
+        var opt = sel.options[sel.selectedIndex];
+        label.textContent = opt ? opt.textContent : '';
+      }
+      function addOption(opt) {
+        if (!opt || opt.tagName !== 'OPTION') return;
+        var item = document.createElement('div');
+        item.className = 'sel-opt' + (opt.value === sel.value ? ' active' : '');
+        item.textContent = opt.textContent;
+        item.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          sel.value = opt.value;
+          try { sel.dispatchEvent(new Event('change')); } catch (e) { /* ignore */ }
+          refreshLabel();
+          closeSelectMenus();
+        });
+        menu.appendChild(item);
+      }
+      function rebuild() {
+        menu.innerHTML = '';
+        var groups = sel.querySelectorAll('optgroup');
+        if (groups.length) {
+          Array.prototype.forEach.call(groups, function (g) {
+            var title = document.createElement('div');
+            title.className = 'sel-group';
+            title.textContent = g.label || '';
+            menu.appendChild(title);
+            Array.prototype.forEach.call(g.children, addOption);
+          });
+        } else {
+          Array.prototype.forEach.call(sel.options, addOption);
+        }
+        refreshLabel();
+      }
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var willOpen = openSelectWrap !== wrap;
+        closeSelectMenus();
+        if (willOpen) {
+          rebuild();
+          wrap.classList.add('open');
+          placeSelectMenu(btn, menu);
+          openSelectWrap = wrap;
+          openSelectMenu = menu;
+        }
+      });
+      refreshLabel();
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('select.sel'), enhanceSelect);
+    document.addEventListener('mousedown', function (e) {
+      if (!openSelectWrap) return;
+      if (openSelectWrap.contains(e.target)) return;
+      if (openSelectMenu && openSelectMenu.contains(e.target)) return;
+      closeSelectMenus();
+    });
+    window.addEventListener('resize', closeSelectMenus);
+    window.addEventListener('scroll', function (e) {
+      if (openSelectMenu && openSelectMenu.contains(e.target)) return;
+      closeSelectMenus();
+    }, true);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && openSelectWrap) {
+        closeSelectMenus();
+        e.stopPropagation();
+      }
+    }, true);
 
     // ---------- 设置项说明弹层 ----------
     const HELP = {
@@ -3173,12 +3543,12 @@ function createLauncherWindow() {
         title: '游戏画面画质说明',
         html:
           '<p>等同于游戏里右键 Flash 画面 →「品质」→ 低 / 中 / 高，设置一次即可，不用每次进游戏手动调。</p>' +
-          '<span class="h">高（默认）</span>' +
-          '<p>保留完整抗锯齿与画面平滑度，角色、场景边缘最细腻，最吃性能。</p>' +
+          '<span class="h">低（默认）</span>' +
+          '<p>关闭大部分抗锯齿与平滑处理，角色和场景边缘会明显变硬、变糙，但最省性能，多开 / 低配机器更流畅。</p>' +
           '<span class="h">中</span>' +
           '<p>画质与性能折中，适合想稍微流畅一点、但不想画面太糙的情况。</p>' +
-          '<span class="h">低</span>' +
-          '<p>关闭大部分抗锯齿与平滑处理，角色和场景边缘会明显变硬、变糙，但最省性能，多开 / 低配机器更流畅。</p>' +
+          '<span class="h">高</span>' +
+          '<p>保留完整抗锯齿与画面平滑度，角色、场景边缘最细腻，最吃性能。</p>' +
           '<span class="h">生效范围</span>' +
           '<p>对<b>新开的游戏窗口和新标签</b>生效；已经加载完的标签可能保持原画质，需要新开标签才会完全切换。后台标签始终使用低画质，窗口失焦时整窗临时降低，回到前台后活跃标签恢复为你选的画质。</p>' +
           '<p>注意：这是 Flash 的渲染品质，不是分辨率；调到低不会让画面变模糊发虚，主要是去掉了边缘平滑。</p>'
@@ -3215,7 +3585,7 @@ function createLauncherWindow() {
         title: '渲染分辨率说明',
         html:
           '<p>决定游戏内部按多少像素渲染，再铺满窗口。越高越清晰，越低越省性能。</p>' +
-          '<span class="h">默认 1600×900</span>' +
+          '<span class="h">默认 1792×1008</span>' +
           '<p>清晰度和性能比较均衡；配置够就直接选 1920×1080。</p>' +
           '<span class="h">最大化 / 全屏</span>' +
           '<p>缩放倍率会自动取 1/8 步进（1.125 / 1.25 / 1.375 / 1.5…），让地图方块边界落在整数像素上，避免出现细黑线；同时逻辑视口不会超过所选分辨率，不会渲染出多余的黑边。</p>' +
@@ -3284,10 +3654,12 @@ function createLauncherWindow() {
     ipcRenderer.on('flash-choice', function (e, c) {
       const s = document.getElementById('flashSelect');
       if (s) s.value = c || 'system';
+      syncSelectLabels();
     });
     ipcRenderer.on('capture-mode-state', function (e, mode) {
       const s = document.getElementById('captureModeSel');
       if (s) s.value = mode || 'off';
+      syncSelectLabels();
     });
     ipcRenderer.on('force-gpu-state', function (e, on) {
       const c = document.getElementById('gpuChk');
@@ -3296,10 +3668,12 @@ function createLauncherWindow() {
     ipcRenderer.on('game-entry-state', function (e, v) {
       const s = document.getElementById('gameEntrySel');
       if (s) s.value = v || 'official';
+      syncSelectLabels();
     });
     ipcRenderer.on('flash-quality-state', function (e, v) {
       const s = document.getElementById('qualitySel');
       if (s) s.value = (v === 'low' || v === 'medium') ? v : 'high';
+      syncSelectLabels();
     });
     ipcRenderer.on('render-config-state', function (e, cfg) {
       const s = document.getElementById('renderModeSel');
@@ -3320,6 +3694,7 @@ function createLauncherWindow() {
       if (s.value !== value && opts.length) {
         s.value = 'fixed:' + opts[0].w + 'x' + opts[0].h;
       }
+      syncSelectLabels();
     });
     ipcRenderer.on('ui-scale-state', function (e, v) {
       const s = document.getElementById('uiScaleSel');
@@ -3366,7 +3741,7 @@ function createLauncherWindow() {
   launcherWindow.webContents.on('did-finish-load', () => {
     launcherWindow.webContents.send('theme-changed', currentTheme);
     launcherWindow.webContents.send('flash-choice', config.flashChoice);
-    launcherWindow.webContents.send('capture-mode-state', normalizeCaptureMode(config.captureMode));
+    launcherWindow.webContents.send('capture-mode-state', normalizeCaptureMode(captureModeForUi));
     launcherWindow.webContents.send('force-gpu-state', config.forceGpu !== false);
     launcherWindow.webContents.send('game-entry-state', normalizeGameEntry(config.gameEntry));
     launcherWindow.webContents.send('flash-quality-state', normalizeFlashQuality(config.flashQuality));
@@ -3615,7 +3990,9 @@ function createGameWindow(url, gameName, account, opts) {
         renderConfig: getRenderConfig(),
         tabDisplayMode: config.tabDisplayMode === 'taskbar' ? 'taskbar' : 'sidebar',
         uiScale: getUiScale(),
-        gameOpacity: normalizeGameOpacity(config.gameOpacity)
+        gameOpacity: normalizeGameOpacity(config.gameOpacity),
+        muted: isAudioMuted,
+        speedUi: config.speedUi === 'toolbar' ? 'toolbar' : 'panel'
       });
     }
 
@@ -3703,7 +4080,7 @@ function createGameWindow(url, gameName, account, opts) {
     if (senderWin === win) {
       const accountId = (payload && typeof payload === 'object') ? payload.accountId : payload;
       const zoneId = (payload && typeof payload === 'object') ? payload.zoneId : '';
-      const account = accounts.find(a => a.id === accountId);
+      const account = accounts.find((a) => String(a.id) === String(accountId));
       if (account) senderWin.webContents.send('launch-account', pickAccountForZone(account, zoneId));
     }
   });
@@ -3728,8 +4105,14 @@ function createGameWindow(url, gameName, account, opts) {
 
   addListener('set-config', (event, key, value) => {
     if (key === 'tabDisplayMode') value = value === 'taskbar' ? 'taskbar' : 'sidebar';
+    if (key === 'speedUi') value = value === 'toolbar' ? 'toolbar' : 'panel';
     config[key] = value;
     saveConfig();
+    if (key === 'muted') {
+      isAudioMuted = !!value;
+      broadcastGameWindows('mute-update', isAudioMuted);
+    }
+    if (key === 'speedUi') broadcastGameWindows('speed-ui-update', value);
   });
 
   // 窗口状态变化记一笔（排查「最小化后点不了」这类问题用，量很小）
@@ -4202,6 +4585,27 @@ ipcMain.on('remove-account', (event, accountId) => {
   event.reply('accounts-update', accounts);
 });
 
+// 账号列表拖动换顺序：只按 id 重排主进程现有对象，
+// 不用渲染层快照覆盖，避免把刚抓到的凭证回写成旧数据。
+ipcMain.on('save-accounts-window', (event, list) => {
+  if (!Array.isArray(list) || accountsStorageLocked) return;
+  const byId = new Map(accounts.map((a) => [String(a.id), a]));
+  const ordered = [];
+  for (const item of list) {
+    const key = String(item && item.id);
+    const cur = byId.get(key);
+    if (!cur) continue;
+    ordered.push(cur);
+    byId.delete(key);
+  }
+  byId.forEach((a) => ordered.push(a));
+  if (ordered.length !== accounts.length) return;
+  accounts = ordered;
+  saveAccounts();
+  broadcastAccountsChanged();
+  log('[accounts] 顺序已保存');
+});
+
 app.whenReady().then(async () => {
   log('应用启动');
 
@@ -4223,6 +4627,8 @@ app.whenReady().then(async () => {
 
   resetSettingsIfNeeded();
   loadConfig();
+  // 抓包模式一次性：本次运行继续抓包，但配置立即复位，避免下次启动继续生成抓包文件
+  consumeCaptureModeOnce();
   // DPI 诊断：确认高分屏机器上游戏是否真的按 1:1 运行（scaleFactor 应为 1）
   try {
     const d = screen.getPrimaryDisplay();
@@ -4363,6 +4769,7 @@ app.whenReady().then(async () => {
     mode = normalizeCaptureMode(mode);
     config.captureMode = mode;
     config.captureEnabled = (mode !== 'off');   // 兼容老字段
+    captureModeForUi = mode;
     saveConfig();
     const label = mode === 'stats' ? '组织统计（生成 Excel）'
       : (mode === 'full' ? '全量抓包（导出原始文件）'
@@ -4420,7 +4827,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  // 渲染分辨率：value 形如 fixed:1600x900。固定 16:9，只影响渲染像素，不改变窗口尺寸
+  // 渲染分辨率：value 形如 fixed:1792x1008。固定 16:9，只影响渲染像素，不改变窗口尺寸
   ipcMain.on('set-render-config', (event, value) => {
     const raw = String(value || '');
     const parts = raw.split(':');
@@ -4505,6 +4912,29 @@ app.whenReady().then(async () => {
       const wc = webContents.fromId(data.webContentsId);
       if (wc && !wc.isDestroyed()) {
         wc.setBackgroundThrottling(!!data.throttled);
+      }
+    } catch (e) {}
+  });
+
+  // 标签优先级：活跃标签渲染进程高于普通，后台标签回到 NORMAL
+  ipcMain.on('set-tab-priority', (event, data) => {
+    try {
+      if (!data || !data.webContentsId) return;
+      const wc = webContents.fromId(data.webContentsId);
+      if (!wc || wc.isDestroyed()) return;
+      // getProcessId() 返回的是 Chromium 内部进程号，必须用 getOSProcessId() 拿系统 PID
+      const pid = (typeof wc.getOSProcessId === 'function') ? wc.getOSProcessId() : 0;
+      if (!pid) return;
+      if (!wc.__priorityHooked) {
+        wc.__priorityHooked = true;
+        wc.once('destroyed', () => { parkedProcessPids.delete(pid); });
+      }
+      if (data.active) {
+        parkedProcessPids.delete(pid);
+        setProcessPriority(pid, (config.highPriority !== false) ? PRIORITY_ACTIVE : PRIORITY_IDLE);
+      } else {
+        parkedProcessPids.add(pid);
+        setProcessPriority(pid, PRIORITY_IDLE);
       }
     } catch (e) {}
   });
