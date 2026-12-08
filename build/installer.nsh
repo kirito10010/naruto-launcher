@@ -11,6 +11,16 @@
 ; 注意：这里显式写死目录名 naruto-online-launcher（= package.json 的 name，
 ;       也是 Electron 默认 userData 目录名），不依赖 electron-builder 的推导。
 
+; 安装/覆盖安装时：发现旧启动器在运行就主动结束，不弹「请先关闭程序」的确认框。
+; 旧进程被强杀会留下 run-state.json，新版启动时只静默清理（见 main.js checkAbnormalExit）。
+!macro customCheckAppRunning
+  DetailPrint `Closing running "${PRODUCT_NAME}"...`
+  nsExec::Exec `taskkill /im "${APP_EXECUTABLE_FILENAME}"`
+  Sleep 500
+  nsExec::Exec `taskkill /f /im "${APP_EXECUTABLE_FILENAME}"`
+  Sleep 300
+!macroend
+
 !macro customUnInstall
   ; ① 可再生成的大文件 / 缓存：无条件删除
   RMDir /r "$APPDATA\naruto-online-launcher\captures"

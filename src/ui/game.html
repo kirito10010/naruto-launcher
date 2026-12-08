@@ -79,8 +79,11 @@
       transition: background .15s, color .15s;
       -webkit-app-region: no-drag;
     }
-    .tbtn:hover { background: rgba(128,128,128,.16); }
-    .tbtn.active { background: var(--accent); color: #fff; }
+    .tbtn:hover { background: var(--accentSoft); }
+    .tbtn.active {
+      background: var(--accentSoft);
+      color: var(--text);
+    }
     body.fullscreen .toolbar { display: none; }
     body.fullscreen .tab-sidebar { top: 0; height: var(--sideFullHeight); }
     body.fullscreen .account-sidebar { top: 0; height: var(--sideFullHeight); }
@@ -112,9 +115,9 @@
     .tab {
       height: 28px;
       padding: 0 10px;
-      border: 1px solid var(--btnBorder);
-      border-radius: 999px;
-      background: var(--btnBg);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
       color: var(--text);
       font-size: 12px;
       cursor: pointer;
@@ -126,6 +129,7 @@
       min-width: 76px;
       max-width: 200px;
       overflow: hidden;
+      transition: background .15s, color .15s, box-shadow .15s;
       -webkit-app-region: no-drag;
     }
     .tab > span:first-child {
@@ -136,12 +140,22 @@
       white-space: nowrap;
     }
     .tab:hover {
-      background: var(--btnHover);
+      background: var(--accentSoft);
     }
     .tab.active {
+      background: var(--panelBg);
+      color: var(--text);
+      border-color: var(--btnBorder);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0,0,0,.06);
+    }
+    .tab.active::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      flex: 0 0 auto;
+      border-radius: 50%;
       background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
     }
     .tab-close {
       font-size: 10px;
@@ -153,13 +167,13 @@
       color: #e74c3c;
     }
     .tab.active .tab-close:hover {
-      color: #fff;
+      color: #e74c3c;
     }
     .tab-add {
       height: 28px;
       width: 28px;
       border: 1px solid var(--btnBorder);
-      border-radius: 999px;
+      border-radius: 8px;
       background: var(--btnBg);
       color: var(--text);
       font-size: 16px;
@@ -168,10 +182,12 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      transition: background .15s, border-color .15s;
       -webkit-app-region: no-drag;
     }
     .tab-add:hover {
-      background: var(--btnHover);
+      background: var(--accentSoft);
+      border-color: var(--accentSoft2);
     }
     .tab-sidebar {
       position: fixed;
@@ -179,13 +195,13 @@
       top: var(--sideTop);
       width: 220px;
       height: var(--sideHeight);
-      background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
-      border-right: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--panelBg) 0%, var(--bg2) 100%);
+      border-right: 1px solid var(--separator);
       transition: left 0.25s ease;
       z-index: 900;
       display: flex;
       flex-direction: column;
-      box-shadow: 2px 0 8px rgba(0,0,0,0.08);
+      box-shadow: 2px 0 10px rgba(0,0,0,0.04);
       zoom: var(--uiScale);
     }
     .tab-sidebar.visible {
@@ -224,7 +240,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--separator);
       flex-shrink: 0;
     }
     .tab-sidebar-header .tab-sidebar-title {
@@ -236,18 +252,20 @@
       height: 24px;
       width: 24px;
       border: 1px solid var(--btnBorder);
-      border-radius: 4px;
-      background: linear-gradient(var(--btnBg), var(--btnHover));
+      border-radius: 8px;
+      background: var(--btnBg);
       color: var(--text);
       font-size: 16px;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
+      transition: background .15s, border-color .15s;
       -webkit-app-region: no-drag;
     }
     .tab-sidebar-add:hover {
-      background: linear-gradient(var(--btnHover), #e8e8e8);
+      background: var(--accentSoft);
+      border-color: var(--accentSoft2);
     }
     .tab-sidebar-list {
       flex: 1;
@@ -258,21 +276,35 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 9px 12px;
-      border-radius: 6px;
+      gap: 8px;
+      padding: 9px 10px;
+      border: 1px solid transparent;
+      border-radius: 8px;
       margin-bottom: 4px;
       cursor: pointer;
       color: var(--text);
       font-size: 12px;
       background: transparent;
+      transition: background .15s, color .15s, box-shadow .15s;
       -webkit-app-region: no-drag;
     }
     .tab-sidebar-item:hover {
-      background: var(--btnHover);
+      background: var(--accentSoft);
     }
     .tab-sidebar-item.active {
+      background: var(--panelBg);
+      color: var(--text);
+      border-color: var(--btnBorder);
+      font-weight: 600;
+      box-shadow: 0 2px 8px var(--shadowColor);
+    }
+    .tab-sidebar-item.active::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      flex: 0 0 auto;
+      border-radius: 50%;
       background: var(--accent);
-      color: #fff;
     }
     .tab-sidebar-name {
       flex: 1;
@@ -291,7 +323,7 @@
       color: #e74c3c;
     }
     .tab-sidebar-item.active .tab-sidebar-close:hover {
-      color: #fff;
+      color: #e74c3c;
     }
     /* 更多：右侧抽屉 */
     .more-sidebar {
@@ -300,14 +332,14 @@
       top: var(--sideTop);
       width: 300px;
       height: var(--sideHeight);
-      background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
-      border-left: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--panelBg) 0%, var(--bg2) 100%);
+      border-left: 1px solid var(--separator);
       transition: right 0.3s ease;
       z-index: 1000;
       display: flex;
       flex-direction: column;
       zoom: var(--uiScale);
-      box-shadow: -2px 0 8px rgba(0,0,0,0.08);
+      box-shadow: -2px 0 10px rgba(0,0,0,0.04);
     }
     .more-sidebar.visible { right: 0; }
     .more-sidebar-header {
@@ -315,7 +347,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--separator);
       flex-shrink: 0;
     }
     .more-sidebar-title { font-size: 13px; font-weight: 600; color: var(--text); }
@@ -329,7 +361,7 @@
       height: 26px;
       border-radius: 8px;
     }
-    .more-sidebar-close:hover { background: rgba(128,128,128,.16); color: var(--text); }
+    .more-sidebar-close:hover { background: var(--accentSoft); color: var(--text); }
     .more-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 6px; }
     .more-sidebar-foot {
       flex-shrink: 0;
@@ -346,11 +378,11 @@
     .about-link:hover { text-decoration: underline; }
     .more-group {
       background: var(--panelBg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      border: 1px solid var(--separator);
+      border-radius: 10px;
       padding: 5px;
       margin-bottom: 10px;
-      box-shadow: 0 1px 3px rgba(0,0,0,.03);
+      box-shadow: 0 1px 4px rgba(0,0,0,.02);
     }
     .more-sec {
       display: flex;
@@ -385,7 +417,7 @@
       border: 1px solid transparent;
       transition: background .15s, border-color .15s;
     }
-    .mi:hover { background: var(--accentSoft); border-color: var(--accentSoft2); }
+    .mi:hover { background: var(--accentSoft); border-color: transparent; }
     .mi-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .mi-icon {
       width: 20px;
@@ -464,11 +496,11 @@
     }
     .more-speed-btns button:hover { background: var(--accentSoft); }
     .more-speed-btns button.active {
-      background: var(--accent);
-      border-color: transparent;
-      color: var(--accentText);
+      background: var(--panelBg);
+      border-color: var(--separator);
+      color: var(--text);
       font-weight: 600;
-      box-shadow: 0 2px 6px var(--shadowColor);
+      box-shadow: 0 1px 4px rgba(0,0,0,.06);
     }
     .seg {
       display: inline-flex;
@@ -636,14 +668,139 @@
       z-index: 0;
       pointer-events: none;
     }
+    /* QQ 游戏大厅回退提示：轻量胶囊，不占布局 */
+    .hall-fallback-banner {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 8;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      max-width: calc(100% - 40px);
+      padding: 5px 6px 5px 12px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--panelBg);
+      color: var(--text);
+      font: 12px/1.5 "Microsoft YaHei", Arial, sans-serif;
+      box-shadow: 0 4px 14px var(--shadowColor, rgba(0, 0, 0, .25));
+      white-space: nowrap;
+    }
+    .hall-fallback-banner span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hall-fallback-banner button {
+      flex: 0 0 auto;
+      border: 0;
+      border-radius: 10px;
+      padding: 3px 9px;
+      background: var(--accentSoft);
+      color: var(--accentText);
+      font: inherit;
+      cursor: pointer;
+    }
+    .hall-fallback-banner button[data-act="retry"] {
+      background: var(--accent);
+      color: var(--accentText);
+    }
+    .hall-fallback-banner button[data-act="close"] {
+      background: transparent;
+      color: var(--sub);
+      font-size: 14px;
+      padding: 0 4px;
+    }
+    /* 游戏页崩溃/白屏恢复面板：host DOM，即使 guest 纯白也能显示 */
+    .guest-crash-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8, 14, 22, 0.92);
+      color: #e6f0fa;
+      font-family: "Microsoft YaHei", Arial, sans-serif;
+      padding: 24px;
+    }
+    .guest-crash-card {
+      width: min(560px, 100%);
+      background: #101f2d;
+      border: 1px solid #2b4a68;
+      border-radius: 14px;
+      padding: 22px 24px;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+    }
+    .guest-crash-card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      color: #fff;
+    }
+    .guest-crash-card p {
+      margin: 0 0 14px;
+      color: #9db9d4;
+      font-size: 12.5px;
+      line-height: 1.8;
+    }
+    .guest-crash-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .guest-crash-actions button {
+      padding: 8px 13px;
+      border-radius: 8px;
+      border: 1px solid #2d6da3;
+      background: #17385a;
+      color: #dcecff;
+      font-size: 12px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .guest-crash-actions button:hover { background: #1d4a75; }
+    .guest-crash-actions button.ghost {
+      background: transparent;
+      border-color: #2b4a68;
+      color: #9db9d4;
+    }
+    .memory-warning {
+      position: absolute;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 8;
+      max-width: 92%;
+      background: rgba(58, 42, 18, 0.95);
+      border: 1px solid #7a5a22;
+      color: #ffcf80;
+      border-radius: 9px;
+      padding: 8px 12px;
+      font-size: 12px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+    }
+    .memory-warning button {
+      border: 1px solid #7a5a22;
+      background: transparent;
+      color: #ffcf80;
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      font-family: inherit;
+    }
     .account-sidebar {
       position: fixed;
       right: -280px;
       top: var(--sideTop);
       width: 280px;
       height: var(--sideHeight);
-      background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
-      border-left: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--panelBg) 0%, var(--bg2) 100%);
+      border-left: 1px solid var(--separator);
       transition: right 0.3s ease;
       z-index: 1000;
       display: flex;
@@ -657,7 +814,7 @@
       display: flex;
       align-items: center;
       padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--separator);
       gap: 8px;
     }
     .account-sidebar-header h3 {
@@ -689,12 +846,16 @@
       background: var(--accentSoft2);
     }
     .account-sidebar-launch-all {
-      background: var(--accent);
-      color: var(--accentText);
-      box-shadow: 0 2px 8px var(--shadowColor);
+      background: var(--panelBg);
+      color: var(--text);
+      border-color: var(--separator);
+      box-shadow: 0 1px 4px rgba(0,0,0,.06);
+      font-weight: 600;
     }
     .account-sidebar-launch-all:hover {
-      filter: brightness(1.06);
+      background: var(--accentSoft);
+      border-color: transparent;
+      filter: none;
     }
     .account-sidebar-close {
       background: transparent;
@@ -714,17 +875,18 @@
     .account-sidebar-item {
       display: block;
       padding: 12px;
-      border: 1px solid transparent;
-      border-radius: 12px;
-      background: rgba(128,128,128,.08);
+      border: 1px solid var(--separator);
+      border-radius: 10px;
+      background: var(--panelBg);
       margin-bottom: 8px;
       cursor: grab;
-      transition: background 0.18s, border-color 0.18s;
+      transition: background 0.18s, border-color 0.18s, box-shadow 0.18s;
     }
     .account-sidebar-item:active { cursor: grabbing; }
     .account-sidebar-item:hover {
       background: var(--accentSoft);
-      border-color: var(--accentSoft2);
+      border-color: transparent;
+      box-shadow: 0 2px 8px var(--shadowColor);
     }
     .account-sidebar-item.dragging { opacity: .45; }
     .account-sidebar-head {
@@ -764,55 +926,30 @@
       height: 8px;
       border-radius: 50%;
       background: var(--sub);
-      cursor: default;
+      cursor: help;
       position: relative;
     }
-    /* 悬停说明：颜色含义 + 上次续期时间 */
-    .account-sidebar-status-dot::after {
-      content: attr(data-tip);
-      position: absolute;
-      right: 0;
-      bottom: 14px;
-      width: max-content;
-      max-width: 220px;
-      white-space: normal;
-      padding: 5px 8px;
+    .account-sidebar-status-dot.valid { background: #34d399; }
+    .account-sidebar-status-dot.saved { background: #fbbf24; }
+    .account-sidebar-status-dot.invalid { background: #f87171; }
+    /* 圆点详情：挂在 body 上的全局浮层，避免被列表滚动容器裁剪 */
+    .acc-tip {
+      position: fixed;
+      z-index: 99999;
+      max-width: 240px;
+      padding: 6px 9px;
       border-radius: 8px;
       background: var(--menuBg);
       color: var(--menuText);
       border: 1px solid var(--border);
       box-shadow: 0 6px 18px rgba(0,0,0,.24);
       font-size: 11px;
-      line-height: 1.5;
-      font-weight: 400;
+      line-height: 1.55;
+      white-space: normal;
       text-align: left;
-      opacity: 0;
-      visibility: hidden;
-      transition: opacity .14s;
       pointer-events: none;
-      z-index: 30;
+      display: none;
     }
-    .account-sidebar-status-dot::before {
-      content: '';
-      position: absolute;
-      right: 3px;
-      bottom: 10px;
-      border: 4px solid transparent;
-      border-top-color: var(--border);
-      opacity: 0;
-      visibility: hidden;
-      transition: opacity .14s;
-      pointer-events: none;
-      z-index: 31;
-    }
-    .account-sidebar-status-dot:hover::after,
-    .account-sidebar-status-dot:hover::before {
-      opacity: 1;
-      visibility: visible;
-    }
-    .account-sidebar-status-dot.valid { background: #34d399; }
-    .account-sidebar-status-dot.saved { background: #fbbf24; }
-    .account-sidebar-status-dot.invalid { background: #f87171; }
     .account-zone-select {
       flex: 1;
       min-width: 0;
@@ -843,6 +980,7 @@
       white-space: nowrap;
       background: var(--accentSoft);
       color: var(--text);
+      font-weight: 500;
       transition: background 0.18s, border-color 0.18s, filter 0.18s;
     }
     .account-sidebar-action-btn:hover {
@@ -850,13 +988,15 @@
     }
     .account-sidebar-action-btn.open {
       flex: 1.2;
-      background: var(--accent);
-      color: var(--accentText);
+      background: var(--accentSoft2);
+      color: var(--accent);
+      border-color: transparent;
       font-weight: 600;
-      box-shadow: 0 2px 6px var(--shadowColor);
+      box-shadow: none;
     }
     .account-sidebar-action-btn.open:hover {
-      filter: brightness(1.06);
+      background: var(--accentSoft2);
+      filter: brightness(0.97);
     }
     .account-sidebar-action-btn.delete:hover {
       background: rgba(239,68,68,.14);
@@ -934,12 +1074,16 @@
       background: rgba(128,128,128,.30);
     }
     .btn-confirm {
-      background: var(--accent);
-      color: #fff;
-      font-weight: bold;
+      background: var(--panelBg);
+      color: var(--text);
+      border: 1px solid var(--separator);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(0,0,0,.06);
     }
     .btn-confirm:hover {
-      filter: brightness(1.08);
+      background: var(--accentSoft);
+      border-color: transparent;
+      filter: none;
     }
   </style>
 </head>
@@ -962,7 +1106,6 @@
         <option value="6">6x</option>
         <option value="10">10x</option>
       </select>
-      <button class="tbtn" id="btn-relogin" title="凭证登录失败？改用账号密码登录" style="display:none;width:auto;padding:0 9px;font-size:12px;">密码登录</button>
       <button class="tbtn" id="btn-accounts" title="账号管理"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></button>
       <button class="tbtn" id="btn-more" title="更多">&#8943;</button>
       <div class="win-ctrls">
@@ -1004,9 +1147,17 @@
       <div class="more-sec">窗口</div>
       <div class="more-group">
         <div class="mi" data-act="refresh"><span class="mi-label"><span class="mi-icon">&#8635;</span>刷新</span></div>
-        <div class="mi" data-act="mute" id="miMute"><span class="mi-label"><span class="mi-icon">&#9834;</span>静音</span><span class="mini-switch" id="muteSwitch"></span></div>
         <div class="mi" data-act="fullscreen"><span class="mi-label"><span class="mi-icon">&#9974;</span>全屏</span><span class="mi-key">F11</span></div>
         <div class="mi" data-act="boss"><span class="mi-label"><span class="mi-icon">&#128065;</span>老板键</span><span class="mi-key">F9</span></div>
+      </div>
+
+      <div class="more-sec">声音</div>
+      <div class="more-group">
+        <div class="mi" data-act="mute" id="miMute"><span class="mi-label"><span class="mi-icon">&#9834;</span>静音</span><span class="mini-switch" id="muteSwitch"></span></div>
+        <div class="more-opacity">
+          <div class="more-opacity-head"><span>音量</span><span class="value-pill" id="volumeVal">100%</span></div>
+          <input type="range" id="volumeRange" min="0" max="100" step="5" value="100">
+        </div>
       </div>
 
       <div class="more-sec">显示</div>
@@ -1036,14 +1187,15 @@
 
       <div class="more-sec">工具</div>
       <div class="more-group">
-        <div class="mi" data-act="url-tool"><span class="mi-label"><span class="mi-icon">&#128279;</span>网址调试</span></div>
+        <div class="mi" data-act="relogin" title="清除本账号登录状态并重新登录（健康系统提示时使用）"><span class="mi-label"><span class="mi-icon">&#8634;</span>重新登录</span></div>
+        <div class="mi" data-act="maintenance"><span class="mi-label"><span class="mi-icon">&#9881;</span>清理与维护</span></div>
+        <div class="mi" data-act="shortcuts"><span class="mi-label"><span class="mi-icon">&#9000;</span>快捷键</span></div>
+        <div class="mi" data-act="debug-center"><span class="mi-label"><span class="mi-icon">&#128295;</span>调试中心</span></div>
         <div class="mi" data-act="help"><span class="mi-label"><span class="mi-icon">?</span>操作说明</span></div>
       </div>
     </div>
-    <div class="more-sidebar-foot">
-      <span class="about-link" id="moreAbout">关于</span>
-    </div>
   </div>
+
 
   <script>
     const container = document.getElementById('container');
@@ -1101,6 +1253,8 @@
     const miMute = document.getElementById('miMute');
     const speedSelect = document.getElementById('speedSelect');
     const muteSwitch = document.getElementById('muteSwitch');
+    const volumeRange = document.getElementById('volumeRange');
+    const volumeVal = document.getElementById('volumeVal');
     const tabModeSeg = document.getElementById('tabModeSeg');
     const speedUiSeg = document.getElementById('speedUiSeg');
     const moreSpeedEl = document.getElementById('moreSpeed');
@@ -1111,11 +1265,13 @@
     let currentGame = null;
     let diskCache = true;
     let windowSlot = 1;   // 由主进程 game-info 下发：本窗口的会话槽位（避免多窗口共用同一 partition）
+    let gameShortcuts = {};   // 动作 id → 当前 chord（设置面板可改，用于操作说明展示）
     // 渲染分辨率（固定 16:9）：只决定游戏渲染像素，整体等比缩放到窗口；默认 1792×1008
     let renderConfig = { width: 1792, height: 1008 };
     let flashQuality = 'low';   // 游戏画面画质：low（默认）/ medium / high
     let dragState = null;        // 标签拖拽状态
     let isMuted = false;
+    let isAudioVolume = 100;
     let tabCounter = 0;
     let currentSpeed = 1;
     let isWindowActive = true;
@@ -1123,6 +1279,13 @@
     let speedUiMode = 'panel';   // panel = 更多侧栏按钮组，toolbar = 顶栏下拉
     let dragEndedAt = 0;         // 刚结束拖拽的时间，用来抑制误触 click
     let accountsRenderPending = false;
+
+    // QQ 游戏大厅入口：失败退避重试与临时回退（只对 app_frame 入口生效）
+    const HALL_REFERER = 'https://minigame.qq.com/';
+    const HALL_MAX_TRIES = 3;      // 初次之外最多重试 3 次
+    const HALL_GRACE_MS = 15000;   // 首轮加载 / 重定向观察窗口
+    const HALL_FAIL_RE = /\b403\b|Forbidden|访问受限|禁止访问|没有访问权限|无法访问此网站|网页无法访问|ERR_[A-Z_]+/i;
+    const HALL_CRITICAL_RE = /qqgame_app_frame\.js|qqgame_api\.js|app_white_list\.js|openplat_sec\.js|alert\.js/i;
 
     function normalizeFlashQuality(v) {
       return (v === 'low' || v === 'medium' || v === 'high') ? v : 'low';
@@ -1215,6 +1378,10 @@
       markCredentialExpired: function(accountId, zoneId) {
         return ipcRenderer.invoke('mark-credential-expired', accountId, zoneId || '');
       },
+      // 清除指定分区的登录 Cookie（重新登录用）
+      clearLoginCookies: function(partition) {
+        return ipcRenderer.invoke('clear-login-cookies', partition);
+      },
       // 切换侧边栏
       toggleSidebar: function(visible) {
         ipcRenderer.send('toggle-sidebar', visible);
@@ -1246,6 +1413,11 @@
       refreshPage: function() {
         var tab = tabs.find(function(t) { return t.id === activeTabId; });
         if (!tab || !tab._webview) return;
+        // 临时回退官网后，F5 先重试大厅入口
+        if (tab._hallPreferred && tab._hallFallback) {
+          retryHallNow(tab);
+          return;
+        }
         tab._manualRefresh = true;
         try {
           tab._webview.reloadIgnoringCache();
@@ -1293,9 +1465,15 @@
           switchTab(tab.id);
         }
       },
-      // 调试日志
+      // 调试日志：转发到主进程调试控制台（plugin-crashed / crashed / 加载失败）
       debugLog: function(level, category, message) {
-        // 静默处理，不输出日志
+        try {
+          ipcRenderer.send('game-debug-log', {
+            level: level || 'info',
+            category: category || 'game',
+            message: String(message === undefined || message === null ? '' : message)
+          });
+        } catch (e) {}
       }
     };
 
@@ -1312,6 +1490,17 @@
              /ssl\.ptlogin2\.qq\.com/i.test(url) ||
              /login\.qq\.com/i.test(url) ||
              /qlogin\.qq\.com/i.test(url);
+    }
+
+    // 官网首页（大厅被静默重定向到官网时用来判定失败；不含 game.huoying.qq.com 游戏页）
+    function isOfficialHomeUrl(url) {
+      try {
+        const u = new URL(url);
+        if (u.hostname !== 'huoying.qq.com') return false;
+        return u.pathname === '/' || u.pathname === '/index.html';
+      } catch (e) {
+        return false;
+      }
     }
 
     // 会话分区（决定 Cookie / localStorage → 登录态）：
@@ -1442,15 +1631,192 @@
       }
     }
 
+    // ---------- QQ 游戏大厅入口：统一加载 / 退避重试 / 临时回退 ----------
+    function clearHallTimers(tab) {
+      if (!tab) return;
+      clearTimeout(tab._hallProbeTimer);
+      clearTimeout(tab._hallRetryTimer);
+      tab._hallProbeTimer = null;
+      tab._hallRetryTimer = null;
+    }
+
+    function beginHallAttempt(tab) {
+      clearHallTimers(tab);
+      tab._hallAttemptToken = (tab._hallAttemptToken || 0) + 1;
+      tab._hallAttemptAt = Date.now();
+      tab._hallProbeChecked = false;
+    }
+
+    function isCurrentHallAttempt(tab, wv, token) {
+      if (!tab || !wv || tab._webview !== wv ||
+          tab._hallAttemptToken !== token || !tab._hallPreferred || tab._hallFallback) return false;
+      try { return /social_hall\/app_frame/i.test(wv.getURL() || ''); } catch (e) { return false; }
+    }
+
+    function checkHallPage(tab) {
+      const wv = tab && tab._webview;
+      const token = tab && tab._hallAttemptToken;
+      if (!isCurrentHallAttempt(tab, wv, token)) return;
+      probeHallPage(tab).then(function (probe) {
+        if (isCurrentHallAttempt(tab, wv, token)) handleHallProbe(tab, probe);
+      }).catch(function () {});
+    }
+
+    function loadHallEntry(tab, isRetry) {
+      if (!tab || !tab._webview || !tab._hallUrl) return;
+      beginHallAttempt(tab);
+      const opts = { httpReferrer: HALL_REFERER };
+      // 重试时绕过缓存，避免命中上次的 403 响应
+      if (isRetry) opts.extraHeaders = 'Cache-Control: no-cache\r\nPragma: no-cache\r\n';
+      try {
+        const p = tab._webview.loadURL(tab._hallUrl, opts);
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (e) {
+        scheduleHallRetry(tab, 'load-throw');
+        return;
+      }
+      window.gameAPI.debugLog('info', 'load',
+        'QQ游戏大厅入口加载' + (isRetry ? '（重试 #' + tab._hallTries + '）' : ''));
+    }
+
+    function scheduleHallRetry(tab, reason) {
+      if (!tab || !tab._hallPreferred || tab._hallFallback) return;
+      if (tab._hallRetryTimer) return;   // 已有重试在排队
+      clearTimeout(tab._hallProbeTimer);
+      tab._hallProbeTimer = null;
+      if (tab._hallTries >= HALL_MAX_TRIES) {
+        fallbackToOfficial(tab, reason);
+        return;
+      }
+      tab._hallTries++;
+      const base = [1500, 3000, 6000][tab._hallTries - 1] || 6000;
+      const delay = base + Math.floor(Math.random() * 400);   // 抖动，避免多标签同时重试
+      window.gameAPI.debugLog('warn', 'load',
+        'QQ游戏大厅入口失败（' + reason + '），' + delay + 'ms 后第 ' + tab._hallTries + ' 次重试');
+      const wv = tab._webview;
+      const token = tab._hallAttemptToken;
+      tab._hallRetryTimer = setTimeout(function () {
+        tab._hallRetryTimer = null;
+        // 官网重定向也是失败来源，因此重试不要求仍停在 app_frame。
+        if (wv && tab._webview === wv && tab._hallAttemptToken === token && !tab._hallFallback) {
+          loadHallEntry(tab, true);
+        }
+      }, delay);
+    }
+
+    function fallbackToOfficial(tab, reason) {
+      if (!tab || !tab._webview) return;
+      clearHallTimers(tab);
+      tab._hallAttemptToken = (tab._hallAttemptToken || 0) + 1;
+      tab._hallFallback = true;
+      window.gameAPI.debugLog('warn', 'load',
+        'QQ游戏大厅入口连续失败（' + reason + '），临时回退官网；可点提示或 F5 重试大厅');
+      try {
+        const p = tab._webview.loadURL('https://huoying.qq.com/');
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (e) {}
+      showHallFallbackBanner(tab);
+    }
+
+    function retryHallNow(tab) {
+      if (!tab || !tab._webview || !tab._hallPreferred) return;
+      clearHallTimers(tab);
+      tab._hallFallback = false;
+      tab._hallTries = 0;
+      hideHallFallbackBanner(tab);
+      loadHallEntry(tab, true);
+    }
+
+    function probeHallPage(tab) {
+      const wv = tab && tab._webview;
+      if (!wv) return Promise.resolve(null);
+      const js = '(function(){try{var b=document.body||{};return JSON.stringify({' +
+        't:(b.innerText||"").slice(0,300),title:document.title||"",' +
+        'frames:document.querySelectorAll("iframe,frame,embed,object").length});}catch(e){return "";}})()';
+      return wv.executeJavaScript(js, false).then(function (s) {
+        return s ? JSON.parse(s) : null;
+      }).catch(function () { return null; });
+    }
+
+    function handleHallProbe(tab, probe) {
+      if (!tab || !probe) return;
+      const text = String(probe.t || '') + '\n' + String(probe.title || '');
+      if (HALL_FAIL_RE.test(text)) {
+        scheduleHallRetry(tab, 'page-403');
+        return;
+      }
+      // 观察期的空白是 pending，不是成功；同一尝试仅在六秒边界复查一次。
+      if (probe.frames === 0 &&
+          String(probe.t || '').trim().length < 12) {
+        const elapsed = Date.now() - (tab._hallAttemptAt || 0);
+        if (elapsed >= 6000) {
+          scheduleHallRetry(tab, 'page-blank');
+        } else if (!tab._hallProbeTimer && !tab._hallProbeChecked && !tab._hallRetryTimer) {
+          const wv = tab._webview;
+          const token = tab._hallAttemptToken;
+          tab._hallProbeTimer = setTimeout(function () {
+            tab._hallProbeTimer = null;
+            if (!isCurrentHallAttempt(tab, wv, token)) return;
+            tab._hallProbeChecked = true;
+            checkHallPage(tab);
+          }, 6000 - elapsed);
+        }
+        return;
+      }
+      // 只有有效 frame 或实际页面内容才成功，不以 capturePage 判断 Flash。
+      if (!(probe.frames > 0 || String(probe.t || '').trim().length >= 12)) return;
+      clearHallTimers(tab);
+      tab._hallAttemptToken = (tab._hallAttemptToken || 0) + 1; // 已在途的旧探测不再覆盖成功
+      tab._hallTries = 0;
+      tab._hallFallback = false;
+      hideHallFallbackBanner(tab);
+    }
+
+    // 重新登录：清空当前账号分区的站点数据（cookie + localStorage + IndexedDB + 缓存），
+    // 重新走入口并回填密码；用于腾讯健康系统提示「未检测到最新登录状态」时刷新登录态
+    async function reloginActiveTab() {
+      const tab = tabs.find(function (t) { return t.id === activeTabId; });
+      if (!tab || !tab._webview) return;
+      const acc = tab._account || tab._pendingAccount;
+      if (acc && acc.id) {
+        try {
+          window.gameAPI.markCredentialExpired(acc.id,
+            (acc.credential && acc.credential.zone_id) || '');
+        } catch (e) {}
+        if (acc.credential) acc.credential.expired_at = new Date().toISOString();
+      }
+      tab._usingCredential = false;
+      tab._hadSession = false;
+      tab._pendingAccount = acc || null;   // 恢复自动回填
+      try { await window.gameAPI.clearLoginCookies(getPartition(tab)); } catch (e) {}
+      if (tab._hallPreferred) {
+        if (tab._hallRetryTimer) {
+          clearTimeout(tab._hallRetryTimer);
+          tab._hallRetryTimer = null;
+        }
+        tab._hallFallback = false;
+        tab._hallTries = 0;
+        hideHallFallbackBanner(tab);
+        loadHallEntry(tab, true);
+      } else {
+        try {
+          const p = tab._webview.loadURL(currentGame ? currentGame.url : 'https://huoying.qq.com/');
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) {}
+      }
+      window.gameAPI.debugLog('info', 'credential', '已清除本账号登录状态，重新打开入口');
+    }
+
     // 创建 webview
     async function createWebview(tab) {
+      beginHallAttempt(tab); // 替换 guest 前取消旧复查及其异步结果
       // 凭证直连：先把 cookie 写回该账号分区，再直接打开登录成功时的地址（跳过登录页）
       const pending = tab._pendingAccount;
       const zoneLoginUrl = pending && pending.credential && pending.credential.login_url ? pending.credential.login_url : '';
-      // 已标记失效就不再注入旧 cookie（可能覆盖分区里仍有效的会话），直接走区服地址
-      let cred = (pending && pending.credential && pending.credential.login_url &&
-        !pending.credential.expired_at &&
-        (!pending.credential.expires_at || new Date(pending.credential.expires_at).getTime() > Date.now()))
+      // 软过期：expires_at / expired_at 只影响状态点，不阻止注入。
+      // 标记失效后仍先尝试旧凭证，服务端拒绝时会自然回到登录页；否则每次都被迫走大厅入口，
+      // 而入口页在缺少本地登录态时容易整片空白。
+      let cred = (pending && pending.credential && pending.credential.login_url)
         ? pending.credential : null;
       if (cred) {
         let ok = false;
@@ -1462,6 +1828,12 @@
       const targetUrl = cred ? cred.login_url : (zoneLoginUrl || (currentGame ? currentGame.url : 'https://huoying.qq.com/'));
       // QQ 游戏大厅入口对 Referer 敏感，缺失时容易偶发 403
       const isQQGameEntry = /social_hall\/app_frame/i.test(targetUrl || '');
+      // 大厅入口状态：只有本意是 app_frame 时才启用退避重试
+      tab._hallPreferred = isQQGameEntry;
+      tab._hallUrl = isQQGameEntry ? targetUrl : '';
+      tab._hallTries = 0;
+      tab._hallFallback = false;
+      tab._hallAttemptAt = 0;
       const webview = document.createElement('webview');
       // 关键：Flash 在页面加载时按当时的逻辑视口初始化舞台。
       // 先挂 about:blank，等 guest 就绪、把页面缩放（逻辑宽度=1920）设好后再加载真实地址，
@@ -1470,7 +1842,6 @@
       tab._webview = webview;
       paintStage(tab);
 
-      let qqgameRetry = 0;
       // QQGame 入口带 Referer，降低被风控 403 的概率
       const loadTarget = function (url, referer) {
         try {
@@ -1484,12 +1855,8 @@
       webview.setAttribute('partition', getPartition(tab));
       // nativeWindowOpen=no 阻止原生窗口打开
       webview.setAttribute('webpreferences', 'allowRunningInsecureContent=yes,webSecurity=no,nativeWindowOpen=no,backgroundThrottling=no');
-      // Flash 的 quality 必须在 embed 创建前改好：按配置挂 preload（主 frame）
-      // QQ游戏大厅入口的内嵌 iframe 由主进程 CDP 注入兜底
-      if (flashQuality === 'low' || flashQuality === 'medium') {
-        const preloadFile = flashQuality === 'low' ? 'flash-quality-low-preload.js' : 'flash-quality-medium-preload.js';
-        webview.setAttribute('preload', new URL(preloadFile, document.baseURI).href);
-      }
+      // Flash 调优：统一强制 quality + wmode=direct（低/中/高画质都生效）
+      webview.setAttribute('preload', new URL('flash-tune-preload.js', document.baseURI).href);
       webview.src = 'about:blank';
       webview.dataset.tabId = tab.id;
 
@@ -1512,13 +1879,20 @@
         // 正常导航，不处理
       });
 
+      webview.addEventListener('did-start-navigation', (e) => {
+        if (!e.isMainFrame || e.isInPlace || tab._webview !== webview) return;
+        // reload / 导航替换：旧 timer 与旧 Promise 都失效；重定向不延长 15s 观察期。
+        const attemptAt = tab._hallAttemptAt;
+        beginHallAttempt(tab);
+        if (!/social_hall\/app_frame/i.test(e.url || '')) tab._hallAttemptAt = attemptAt;
+      });
+
       webview.addEventListener('did-navigate', (e) => {
         // 进入过游戏页后，再次回到登录页 = 用户在游戏内退出登录：
         // 清掉该区服凭证并停在登录页，下次进入不自动还原登录态。
         if (tab._hadSession && isLoginPage(e.url)) {
           tab._hadSession = false;
           tab._usingCredential = false;
-          updateReloginButton();
           const acc = tab._pendingAccount;
           if (acc && acc.id) {
             const zone = (acc.credential && acc.credential.zone_id) || acc.lastZoneId || '';
@@ -1530,7 +1904,6 @@
         // 凭证直连后如果被重定向到登录页 → 凭证失效：打标记并回退官方登录
         if (tab._usingCredential && isLoginPage(e.url)) {
           tab._usingCredential = false;
-          updateReloginButton();
           const acc = tab._pendingAccount;
           if (acc && acc.id) {
             try { window.gameAPI.markCredentialExpired(acc.id, (acc.credential && acc.credential.zone_id) || ''); } catch (err) {}
@@ -1541,6 +1914,13 @@
           setTimeout(() => {
             try { webview.loadURL(currentGame ? currentGame.url : 'https://huoying.qq.com/'); } catch (err) {}
           }, 120);
+          return;
+        }
+        // 大厅被静默重定向到官网首页：观察窗口内视为入口失败，退避后重试大厅
+        if (tab._hallPreferred && !tab._hallFallback &&
+            isOfficialHomeUrl(e.url) &&
+            Date.now() - (tab._hallAttemptAt || 0) < HALL_GRACE_MS) {
+          scheduleHallRetry(tab, 'redirected-to-official');
           return;
         }
         // 导航后页面缩放可能被重置：立刻重新应用，保证游戏始终按 1920 逻辑宽度布局
@@ -1564,24 +1944,11 @@
         tab._appliedZoom = 0;
         tab._renderKey = null;
         applyRenderConfig();
-        // QQ游戏大厅入口被拦（403 Forbidden）时，先重试入口，连续失败才回退官网
+        // QQ 游戏大厅入口：主文档 403 / 空白页时退避重试；成功后清零重试计数
         try {
           const cur = webview.getURL() || '';
-          if (/social_hall\/app_frame/i.test(cur)) {
-            webview.executeJavaScript('(document.body && document.body.innerText || "").slice(0, 80)').then(function (txt) {
-              if (txt && txt.indexOf('Forbidden') >= 0) {
-                if (qqgameRetry < 2) {
-                  qqgameRetry++;
-                  window.gameAPI.debugLog('warn', 'load', 'QQ游戏大厅入口 403，重试 #' + qqgameRetry);
-                  setTimeout(function () {
-                    if (tab._webview === webview) loadTarget(cur, 'https://minigame.qq.com/');
-                  }, 500);
-                  return;
-                }
-                window.gameAPI.debugLog('warn', 'load', 'QQ游戏大厅入口连续 403，回退官网入口');
-                try { loadTarget('https://huoying.qq.com/'); } catch (e) {}
-              }
-            }).catch(function () {});
+          if (tab._hallPreferred && !tab._hallFallback && /social_hall\/app_frame/i.test(cur)) {
+            checkHallPage(tab);
           }
         } catch (e) {}
       });
@@ -1594,14 +1961,17 @@
 
       // 处理插件崩溃（包括 Flash）
       webview.addEventListener('plugin-crashed', (e) => {
-        window.gameAPI.debugLog('error', 'webview', '插件崩溃: ' + (e.name || 'unknown'));
+        window.gameAPI.debugLog('error', 'webview', '插件崩溃: ' + (e.name || 'unknown') + ' ' + (e.version || ''));
         if (tab._manualRefresh) return; // 手动刷新已接管，避免双重 reload
-        // 尝试刷新页面恢复 Flash
+        if (!noteGuestCrash(tab, 'Flash 插件崩溃')) return;
+        // 第一次：尝试刷新页面恢复 Flash；60 秒内第二次会显示恢复面板
         setTimeout(() => {
           if (tab._webview && !tab._webview.isCrashed()) {
-            tab._webview.reload();
+            try { tab._webview.reloadIgnoringCache(); } catch (e2) {
+              try { tab._webview.reload(); } catch (e3) {}
+            }
           }
-        }, 1000);
+        }, 1200);
       });
 
       // 处理页面加载失败
@@ -1609,22 +1979,42 @@
         if (e.errorCode !== -3) { // -3 是 ERR_ABORTED，通常忽略
           window.gameAPI.debugLog('error', 'webview', '加载失败: ' + e.errorDescription + ' (' + e.errorCode + ')');
         }
+        // 大厅主文档网络级失败：退避重试
+        if (e.isMainFrame && e.errorCode !== -3 && tab._hallPreferred && !tab._hallFallback) {
+          scheduleHallRetry(tab, 'net-' + e.errorCode);
+        }
       });
 
-      // 处理渲染进程崩溃
+      // 处理渲染进程崩溃：主进程 attachCrashRecovery 负责 reload，这里只记录并显示恢复面板
       webview.addEventListener('crashed', (e) => {
         window.gameAPI.debugLog('error', 'webview', '渲染进程崩溃');
+        noteGuestCrash(tab, '渲染进程崩溃');
+        showGuestCrashOverlay(tab, '渲染进程崩溃', '主进程会尝试自动重载；若画面仍然白屏，请使用下方按钮。');
+      });
+
+      // 成功加载后隐藏恢复面板，并在稳定运行 15 秒后清空崩溃计数
+      webview.addEventListener('did-finish-load', () => {
+        hideGuestCrashOverlay(tab);
+        if (tab._crashClearTimer) clearTimeout(tab._crashClearTimer);
+        tab._crashClearTimer = setTimeout(function () {
+          tab._crashTimes = [];
+          tab._crashClearTimer = null;
+        }, 60000);
       });
 
       tab._webview = webview;
+      webview.addEventListener('dom-ready', function () {
+        if (tab._webview === webview) setTabThrottle(tab, tab.id !== activeTabId);
+      });
       // about:blank 的 guest 就绪后再加载真实地址：此时页面缩放已经设好，Flash 会按 1920 逻辑宽度初始化
       let targetLoaded = false;
       const startTargetLoad = function () {
-        if (targetLoaded) return;
+        if (targetLoaded || tab._webview !== webview) return;
         targetLoaded = true;
         try { webview.removeEventListener('dom-ready', onBlankReady); } catch (e) {}
         try { paintStage(tab); } catch (e) {}
-        loadTarget(targetUrl, isQQGameEntry ? 'https://minigame.qq.com/' : '');
+        if (tab._hallPreferred) loadHallEntry(tab, false);
+        else loadTarget(targetUrl, '');
       };
       const onBlankReady = function () { startTargetLoad(); };
       webview.addEventListener('dom-ready', onBlankReady);
@@ -1668,11 +2058,16 @@
 
       const tab = tabs[idx];
 
+      hideGuestCrashOverlay(tab);
+      hideHallFallbackBanner(tab);
+
       // 清理定时器
       if (tab._injectTimer) {
         clearInterval(tab._injectTimer);
         tab._injectTimer = null;
       }
+      clearHallTimers(tab);
+      tab._hallAttemptToken = (tab._hallAttemptToken || 0) + 1;
 
       // 释放槽位，供后续新建标签复用（不会与存活标签撞分区）
       freeTabSlot(tab._tabSlot);
@@ -1733,16 +2128,125 @@
         try { nextTab._webview.setAudioMuted(isMuted); } catch (e) {}
         setTabThrottle(nextTab, false);  // 新标签全速
       }
+      updateCrashOverlayVisibility();
+      updateHallFallbackBannerVisibility();
 
       renderTabs();
     }
 
-    function updateReloginButton() {
-      const btn = document.getElementById('btn-relogin');
-      if (!btn) return;
-      const active = tabs.find(t => t.id === activeTabId);
-      btn.style.display = (active && active._usingCredential) ? '' : 'none';
+    // ---------- 游戏页崩溃/白屏恢复面板 ----------
+    function hideGuestCrashOverlay(tab) {
+      if (!tab) return;
+      if (tab._crashOverlay && tab._crashOverlay.parentNode) {
+        tab._crashOverlay.parentNode.removeChild(tab._crashOverlay);
+      }
+      tab._crashOverlay = null;
     }
+
+    function updateCrashOverlayVisibility() {
+      tabs.forEach(function (tab) {
+        if (!tab._crashOverlay) return;
+        tab._crashOverlay.style.display = (tab.id === activeTabId) ? 'flex' : 'none';
+      });
+    }
+
+    // ---------- QQ 游戏大厅临时回退提示 ----------
+    function hideHallFallbackBanner(tab) {
+      if (!tab) return;
+      if (tab._hallBannerTimer) {
+        clearTimeout(tab._hallBannerTimer);
+        tab._hallBannerTimer = null;
+      }
+      if (tab._hallBanner && tab._hallBanner.parentNode) {
+        tab._hallBanner.parentNode.removeChild(tab._hallBanner);
+      }
+      tab._hallBanner = null;
+    }
+
+    function updateHallFallbackBannerVisibility() {
+      tabs.forEach(function (tab) {
+        if (!tab._hallBanner) return;
+        tab._hallBanner.style.display = (tab.id === activeTabId) ? 'flex' : 'none';
+      });
+    }
+
+    function showHallFallbackBanner(tab) {
+      if (!tab) return;
+      hideHallFallbackBanner(tab);
+      var el = document.createElement('div');
+      el.className = 'hall-fallback-banner';
+      el.innerHTML =
+        '<span>QQ 游戏大厅入口暂时不可用，已临时使用官网</span>' +
+        '<button data-act="retry">重试大厅</button>' +
+        '<button data-act="close" title="关闭">\u00d7</button>';
+      el.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        if (btn.getAttribute('data-act') === 'retry') retryHallNow(tab);
+        else hideHallFallbackBanner(tab);
+      });
+      container.appendChild(el);
+      tab._hallBanner = el;
+      updateHallFallbackBannerVisibility();
+      tab._hallBannerTimer = setTimeout(function () { hideHallFallbackBanner(tab); }, 20000);
+    }
+
+    function showGuestCrashOverlay(tab, reason, detail) {
+      if (!tab || !tab._webview) return;
+      hideGuestCrashOverlay(tab);
+      var el = document.createElement('div');
+      el.className = 'guest-crash-overlay';
+      el.innerHTML =
+        '<div class="guest-crash-card">' +
+          '<h3>游戏页面异常</h3>' +
+          '<p>' + escapeHtml(reason || 'Flash 插件或渲染进程已停止') + '<br>' +
+          escapeHtml(detail || '画面可能已经白屏。可以先重新加载；如果反复出现，建议用兼容模式重启。') + '</p>' +
+          '<div class="guest-crash-actions">' +
+            '<button data-act="reload">重新加载</button>' +
+            '<button data-act="speed1">降速到 1x 并重载</button>' +
+            '<button data-act="safe">兼容模式重启启动器</button>' +
+            '<button class="ghost" data-act="close">关闭标签</button>' +
+          '</div>' +
+        '</div>';
+      container.appendChild(el);
+      tab._crashOverlay = el;
+      updateCrashOverlayVisibility();
+      el.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        var act = btn.getAttribute('data-act');
+        if (act === 'reload' || act === 'speed1') {
+          if (act === 'speed1') {
+            try { window.gameAPI.setSpeed(1); } catch (e2) {}
+          }
+          hideGuestCrashOverlay(tab);
+          tab._manualRefresh = true;
+          try { tab._webview.reloadIgnoringCache(); } catch (e2) {
+            try { tab._webview.reload(); } catch (e3) {}
+          }
+          setTimeout(function () { tab._manualRefresh = false; }, 4000);
+        } else if (act === 'safe') {
+          try { ipcRenderer.send('restart-safe-mode'); } catch (e2) {}
+        } else if (act === 'close') {
+          hideGuestCrashOverlay(tab);
+          try { window.gameAPI.closeTab(tab.index); } catch (e2) {}
+        }
+      });
+      try { window.gameAPI.debugLog('error', 'webview', '显示崩溃恢复面板: ' + (reason || '')); } catch (e2) {}
+    }
+
+    // 返回 true = 还可以自动重载一次；false = 已显示恢复面板
+    function noteGuestCrash(tab, reason) {
+      var now = Date.now();
+      tab._crashTimes = (tab._crashTimes || []).filter(function (t) { return now - t < 60000; });
+      tab._crashTimes.push(now);
+      if (tab._crashTimes.length >= 2) {
+        showGuestCrashOverlay(tab, reason, '60 秒内连续崩溃，已停止自动重载。');
+        return false;
+      }
+      return true;
+    }
+
 
     // 渲染标签（侧边栏 + 顶部任务栏）
     function renderTabs() {
@@ -1772,7 +2276,6 @@
       const dragFill = document.createElement('div');
       dragFill.className = 'tabs-drag-fill';
       tabsList.appendChild(dragFill);
-      updateReloginButton();
     }
 
     // 拖拽：同一栏内拖动 = 调整顺序（不拆窗口）
@@ -1846,7 +2349,7 @@
       el.draggable = true;
       el.addEventListener('dragstart', function (e) {
         const r = el.getBoundingClientRect();
-        dragState = { tabId: tab.id, dropped: false, hidePending: true, over: null, preview: null, lastX: e.clientX, lastY: e.clientY, sourceEl: el, placeholder: null };
+        dragState = { tabId: tab.id, dropped: false, hidePending: true, over: null, preview: null, lastX: e.clientX, lastY: e.clientY, sourceEl: el, placeholder: null, lockedLeft: r.left, lockedTop: r.top };
         dragState.prevActiveEls = Array.prototype.slice.call(document.querySelectorAll('.tab.active, .tab-sidebar-item.active')).filter(function (x) { return x !== el; });
         dragState.prevActiveEls.forEach(function (x) { x.classList.remove('active'); });
         if (!el.classList.contains('active')) { el.classList.add('active'); dragState.sourceActiveAdded = true; }
@@ -1953,14 +2456,21 @@
           src.style.display = 'none';
         }
       }
-      // ghost 只夹在源标签栏内，鼠标跑到游戏画面时它停在边缘
+      // ghost 只夹在源标签栏内：侧栏锁横向只上下动，顶栏锁纵向只左右动
       if (dragState.ghost) {
         const src = dragState.sourceEl;
         const lr = (src && src.parentNode ? src.parentNode : listEl).getBoundingClientRect();
-        let left = clientX - dragState.grabDX;
-        let top = clientY - dragState.grabDY;
-        left = Math.max(lr.left, Math.min(left, lr.right - dragState.ghostW));
-        top = Math.max(lr.top, Math.min(top, lr.bottom - dragState.ghostH));
+        let left;
+        let top;
+        if (vertical) {
+          left = dragState.lockedLeft != null ? dragState.lockedLeft : lr.left;
+          top = clientY - dragState.grabDY;
+          top = Math.max(lr.top, Math.min(top, lr.bottom - dragState.ghostH));
+        } else {
+          left = clientX - dragState.grabDX;
+          left = Math.max(lr.left, Math.min(left, lr.right - dragState.ghostW));
+          top = dragState.lockedTop != null ? dragState.lockedTop : lr.top;
+        }
         dragState.ghost.style.left = left + 'px';
         dragState.ghost.style.top = top + 'px';
       }
@@ -2071,7 +2581,7 @@
         dragState = {
           accountId: String(account.id), dropped: false, hidePending: true,
           over: null, preview: null, lastX: e.clientX, lastY: e.clientY,
-          sourceEl: el, placeholder: null
+          sourceEl: el, placeholder: null, lockedLeft: r.left, lockedTop: r.top
         };
         try {
           e.dataTransfer.effectAllowed = 'move';
@@ -2187,33 +2697,13 @@
       });
       return list;
     }
-    function formatCredTime(iso) {
-      if (!iso) return '';
-      const d = new Date(iso);
-      if (isNaN(d.getTime())) return '';
-      const pad = function(n) { return n < 10 ? '0' + n : '' + n; };
-      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
-        ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-    }
-
     function zoneCredStatus(cred) {
-      const renewed = cred && cred.captured_at ? '上次续期：' + formatCredTime(cred.captured_at) : '';
-      const withRenewed = function(s) { return renewed ? s + '｜' + renewed : s; };
-      if (!cred || !cred.login_url) return { cls: '', title: '未保存凭证' };
+      if (!cred || !cred.login_url) return { cls: '', title: '未保存' };
       const exp = cred.expires_at ? new Date(cred.expires_at).getTime() : 0;
       // 软过期：标记失效或 cookie 到期时间过了，进入时仍会尝试自动登录
-      if (cred.expired_at) {
-        return { cls: 'saved', title: withRenewed('已标记失效，进入时会再次尝试自动登录') };
-      }
-      if (exp && exp <= Date.now()) {
-        return { cls: 'saved', title: withRenewed('Cookie 到期时间已过，进入时会再次尝试自动登录') };
-      }
-      // 会话型 skey 没有真实到期时间：约 24 小时是经验值
-      if (!exp) {
-        return { cls: 'saved', title: withRenewed('已保存凭证（约 24 小时，以实际登录状态为准）') };
-      }
-      // cookie 的到期时间只是上限，服务端可能提前作废，所以不显示具体天数
-      return { cls: 'valid', title: withRenewed('凭证已保存，以实际登录状态为准') };
+      if (cred.expired_at) return { cls: 'saved', title: '可能过期' };
+      if (exp && exp <= Date.now()) return { cls: 'saved', title: '可能过期' };
+      return { cls: 'valid', title: '凭证正常' };
     }
 
     function renderAccountSidebar() {
@@ -2495,6 +2985,31 @@
       window.gameAPI.setConfig('muted', isMuted);
     }
 
+    // 音量滑杆：0~100，独立于静音开关；主进程用 Windows 应用会话音量生效
+    function syncVolumeLabel() {
+      const v = Math.max(0, Math.min(100, Math.round(Number(isAudioVolume) || 0)));
+      if (volumeRange) volumeRange.value = String(v);
+      if (volumeVal) volumeVal.textContent = v + '%';
+    }
+
+    if (volumeRange) {
+      let volumeSaveTimer = null;
+      const applyVolume = function (immediate) {
+        isAudioVolume = Math.max(0, Math.min(100, parseInt(volumeRange.value, 10) || 0));
+        syncVolumeLabel();
+        if (volumeSaveTimer) clearTimeout(volumeSaveTimer);
+        const send = function () {
+          volumeSaveTimer = null;
+          try { window.gameAPI.setConfig('audioVolume', isAudioVolume); } catch (e) {}
+        };
+        if (immediate) send();
+        else volumeSaveTimer = setTimeout(send, 120);
+      };
+      volumeRange.addEventListener('input', function () { applyVolume(false); });
+      volumeRange.addEventListener('change', function () { applyVolume(true); });
+    }
+    syncVolumeLabel();
+
     document.getElementById('btn-min').addEventListener('click', () => {
       window.gameAPI.minWindow();
     });
@@ -2507,6 +3022,17 @@
       window.gameAPI.closeWindow();
     });
 
+    function applyShortcutList(list) {
+      const map = {};
+      (list || []).forEach(function (item) {
+        if (item && item.id) map[item.id] = item.chord;
+      });
+      gameShortcuts = map;
+    }
+    function sc(id, fallback) {
+      return gameShortcuts[id] || fallback;
+    }
+
     // 更多菜单
     function openHelp() {
       if (document.getElementById('helpModal')) return;
@@ -2518,15 +3044,15 @@
           '<div class="help-head"><span>操作说明</span><button class="help-close" id="helpClose">&#10005;</button></div>' +
           '<div class="help-body">' +
             '<div class="help-sec">' +
-              '<div class="help-sec-title">标签栏<kbd>Alt+L</kbd></div>' +
-              '<div class="help-desc">点顶部 ☰ 打开；拖动标签可排序。</div>' +
-              '<div class="help-kv"><kbd>Alt+1~9</kbd><span>切换到对应标签</span></div>' +
-              '<div class="help-kv"><kbd>Ctrl+Tab</kbd><span>下一个标签（加 Shift 反过来）</span></div>' +
-              '<div class="help-kv"><kbd>Ctrl+T</kbd><span>新建标签</span></div>' +
-              '<div class="help-kv"><kbd>Ctrl+W</kbd><span>关闭当前标签</span></div>' +
+              '<div class="help-sec-title">标签栏<kbd>' + sc('toggle-tabs', 'Alt+L') + '</kbd></div>' +
+              '<div class="help-desc">点顶部 ☰ 打开；拖动标签可排序。快捷键可在「设置 → 快捷键」修改。</div>' +
+              '<div class="help-kv"><kbd>Alt+1~9</kbd><span>切换到对应标签（固定）</span></div>' +
+              '<div class="help-kv"><kbd>' + sc('next-tab', 'Ctrl+Tab') + '</kbd><span>下一个标签（' + sc('prev-tab', 'Ctrl+Shift+Tab') + ' 上一个）</span></div>' +
+              '<div class="help-kv"><kbd>' + sc('new-tab', 'Ctrl+T') + '</kbd><span>新建标签</span></div>' +
+              '<div class="help-kv"><kbd>' + sc('close-tab', 'Ctrl+W') + '</kbd><span>关闭当前标签</span></div>' +
             '</div>' +
             '<div class="help-sec">' +
-              '<div class="help-sec-title">账号<kbd>Alt+A</kbd></div>' +
+              '<div class="help-sec-title">账号<kbd>' + sc('toggle-accounts', 'Alt+A') + '</kbd></div>' +
               '<div class="help-desc">点顶部 👤 打开；登录一次会自动记住凭证。同一个 QQ 进过多个区时，每个区会单独保存为一条账号，一键启动会把所有区服一起打开。</div>' +
               '<div class="help-desc">账号卡片可以直接上下拖动调整顺序，拖动结果会自动保存。</div>' +
             '</div>' +
@@ -2534,11 +3060,11 @@
               '<div class="help-sec-title">窗口</div>' +
               '<div class="help-kv"><kbd>F11</kbd><span>全屏 / 退出全屏</span></div>' +
               '<div class="help-kv"><kbd>F5</kbd><span>刷新（保留登录状态）</span></div>' +
-              '<div class="help-kv"><kbd>Alt+M</kbd><span>静音 / 取消静音</span></div>' +
+              '<div class="help-kv"><kbd>' + sc('mute', 'Alt+M') + '</kbd><span>静音 / 取消静音</span></div>' +
               '<div class="help-kv"><kbd>F9</kbd><span>老板键：隐藏 / 还原游戏窗口（也可 Ctrl+Shift+B）</span></div>' +
               '<div class="help-kv"><kbd>Ctrl+← / →</kbd><span>降低 / 提高窗口透明度</span></div>' +
               '<div class="help-kv"><kbd>Ctrl+↑ / ↓</kbd><span>提高 / 降低变速档位</span></div>' +
-              '<div class="help-kv"><kbd>Alt+S</kbd><span>打开更多侧边栏</span></div>' +
+              '<div class="help-kv"><kbd>' + sc('more', 'Alt+S') + '</kbd><span>打开更多侧边栏</span></div>' +
               '<div class="help-kv"><kbd>Esc</kbd><span>关闭弹层 / 菜单 / 侧边栏；全部关闭后再按会转给游戏关闭内部窗口</span></div>' +
             '</div>' +
           '</div>' +
@@ -2557,40 +3083,6 @@
 
     document.getElementById('moreSidebarClose').addEventListener('click', () => setSidebar(null));
 
-    // 关于：作者 / 开源说明 / 署名
-    function openAbout() {
-      if (document.getElementById('aboutModal')) return;
-      const mask = document.createElement('div');
-      mask.id = 'aboutModal';
-      mask.className = 'help-mask';
-      mask.innerHTML =
-        '<div class="help-card">' +
-          '<div class="help-head"><span>关于</span><button class="help-close" id="aboutClose">&#10005;</button></div>' +
-          '<div class="help-body">' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">作者</div>' +
-            '</div>' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">关于启动器</div>' +
-              '<div class="help-desc">火影忍者 Online 页游桌面启动器，开源项目，基于 Electron + PPAPI Flash。</div>' +
-            '</div>' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">主要亮点</div>' +
-              '<div class="help-desc">多标签 / 多账号、一键启动、凭证自动登录与本地加密、画质与分辨率调节、变速、窗口透明度、老板键、绿色免安装。</div>' +
-            '</div>' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">开源与署名</div>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
-      document.body.appendChild(mask);
-      const close = () => { const el = document.getElementById('aboutModal'); if (el) el.remove(); };
-      mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
-      mask.querySelector('#aboutClose').addEventListener('click', close);
-    }
-    document.getElementById('moreAbout').addEventListener('click', function () {
-      openAbout();
-    });
 
     moreSidebarEl.addEventListener('click', (e) => {
       const mi = e.target.closest('.mi');
@@ -2607,6 +3099,15 @@
         toggleMute();
       } else if (act === 'help') {
         openHelp();
+      } else if (act === 'debug-center') {
+        setSidebar(null);
+        ipcRenderer.send('open-debug-console');
+      } else if (act === 'relogin') {
+        setSidebar(null);
+        reloginActiveTab();
+      } else if (act === 'maintenance' || act === 'shortcuts') {
+        setSidebar(null);
+        ipcRenderer.send('open-settings-section', act);
       } else if (act === 'url-tool') {
         setSidebar(null);
         window.gameAPI.openUrlTool();
@@ -2632,21 +3133,6 @@
       });
     }
 
-    // 凭证登录失败：切回账号密码登录（自动填充）
-    document.getElementById('btn-relogin').addEventListener('click', () => {
-      const tab = tabs.find(t => t.id === activeTabId);
-      if (!tab || !tab._usingCredential || !tab._webview) return;
-      const acc = tab._pendingAccount;
-      if (acc && acc.id) {
-        try { window.gameAPI.markCredentialExpired(acc.id, (acc.credential && acc.credential.zone_id) || ''); } catch (e) {}
-        if (acc.credential) acc.credential.expired_at = new Date().toISOString();
-      }
-      tab._usingCredential = false;
-      updateReloginButton();
-      try { tab._webview.loadURL(currentGame ? currentGame.url : 'https://huoying.qq.com/'); } catch (e) {}
-      // 后续导航会走 tryPendingInject，自动填入 QQ 和已保存的密码
-    });
-
     // 账号按钮
     document.getElementById('btn-accounts').addEventListener('click', (e) => {
       e.preventDefault();
@@ -2663,6 +3149,43 @@
     document.getElementById('accountLaunchAll').addEventListener('click', () => {
       window.gameAPI.launchAllAccounts();
     });
+
+    // 账号状态圆点：全局浮层提示，避免被列表滚动容器裁剪
+    let accTipEl = null;
+    function hideAccTip() {
+      if (accTipEl) accTipEl.style.display = 'none';
+    }
+    function showAccTip(dot) {
+      const text = dot.getAttribute('data-tip');
+      if (!text) return;
+      if (!accTipEl) {
+        accTipEl = document.createElement('div');
+        accTipEl.className = 'acc-tip';
+        document.body.appendChild(accTipEl);
+      }
+      accTipEl.textContent = text;
+      accTipEl.style.display = 'block';
+      const r = dot.getBoundingClientRect();
+      const w = accTipEl.offsetWidth;
+      const h = accTipEl.offsetHeight;
+      let left = r.right - w;
+      left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+      let top = r.top - h - 8;
+      if (top < 6) top = r.bottom + 8;
+      accTipEl.style.left = Math.round(left) + 'px';
+      accTipEl.style.top = Math.round(top) + 'px';
+    }
+    document.addEventListener('mouseover', (e) => {
+      const dot = e.target && e.target.closest ? e.target.closest('.account-sidebar-status-dot') : null;
+      if (dot) showAccTip(dot);
+    });
+    document.addEventListener('mouseout', (e) => {
+      const dot = e.target && e.target.closest ? e.target.closest('.account-sidebar-status-dot') : null;
+      if (dot) hideAccTip();
+    });
+    document.addEventListener('scroll', hideAccTip, true);
+    document.addEventListener('click', hideAccTip, true);
+    window.addEventListener('blur', hideAccTip);
 
     document.getElementById('account-sidebar-list').addEventListener('click', (e) => {
       const target = e.target;
@@ -2752,6 +3275,37 @@
       syncMuteLabel();
     });
 
+    ipcRenderer.on('volume-update', (event, volume) => {
+      isAudioVolume = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+      syncVolumeLabel();
+    });
+
+    // 内存压力提示：只提示，不自动关标签/重载
+    ipcRenderer.on('memory-warning', (event, data) => {
+      if (document.getElementById('memoryWarning')) return;
+      var tab = tabs.find(function (t) { return t.id === activeTabId; });
+      var el = document.createElement('div');
+      el.id = 'memoryWarning';
+      el.className = 'memory-warning';
+      el.innerHTML = '<span>内存占用较高（' + (data && data.rssMB ? data.rssMB : '?') + ' MB / ' +
+        (data && data.totalMB ? data.totalMB : '?') + ' MB），建议关闭多余标签。</span>' +
+        '<button data-act="reload">重新加载当前标签</button>' +
+        '<button data-act="close">关闭提示</button>';
+      container.appendChild(el);
+      el.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        var act = btn.getAttribute('data-act');
+        if (act === 'reload' && tab && tab._webview) {
+          try { tab._webview.reloadIgnoringCache(); } catch (e2) {
+            try { tab._webview.reload(); } catch (e3) {}
+          }
+        }
+        if (el.parentNode) el.parentNode.removeChild(el);
+      });
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 30000);
+    });
+
     // 界面缩放只影响侧栏/弹窗等覆盖层，不参与 Flash 渲染
     ipcRenderer.on('ui-scale-update', (event, v) => {
       uiScale = Math.max(1, Number(v) || 1);
@@ -2797,6 +3351,7 @@
       windowSlot = data.windowSlot || 1;
       currentGame = data.game;
       accounts = data.accounts || [];
+      applyShortcutList(data.shortcuts);
       renderConfig = normalizeRenderConfig(data.renderConfig);
       flashQuality = normalizeFlashQuality(data.flashQuality);
       uiScale = Math.max(1, Number(data.uiScale) || 1);
@@ -2809,6 +3364,10 @@
       // 静音 / 变速控件位置：在建标签前应用，避免首个标签漏静音
       isMuted = data.muted === true;
       syncMuteLabel();
+      isAudioVolume = data.audioVolume === undefined
+        ? 100
+        : Math.max(0, Math.min(100, Math.round(Number(data.audioVolume) || 0)));
+      syncVolumeLabel();
       applySpeedUi(data.speedUi === 'toolbar' ? 'toolbar' : 'panel', false);
 
       const initialAccount = data.account || null;
@@ -2819,6 +3378,30 @@
         initialName = accountTabName(initialAccount, zoneName);
       }
       addTab(initialName, initialAccount);
+    });
+
+    ipcRenderer.on('shortcuts-state', (event, list) => {
+      applyShortcutList(list);
+    });
+
+    // 主进程 qqgame-entry 上报的大厅关键资源 4xx/5xx：只对关键资源退避重试
+    ipcRenderer.on('hall-http-error', function (event, info) {
+      if (!info || !info.webContentsId) return;
+      var tab = null;
+      for (var i = 0; i < tabs.length; i++) {
+        try {
+          if (tabs[i]._webview && tabs[i]._webview.getWebContentsId() === info.webContentsId) {
+            tab = tabs[i];
+            break;
+          }
+        } catch (e) { /* ignore */ }
+      }
+      if (!tab || !tab._hallPreferred || tab._hallFallback) return;
+      const critical = info.resourceType === 'mainFrame' ||
+        HALL_CRITICAL_RE.test(info.url || '') ||
+        info.statusCode === 429 || info.statusCode >= 500;
+      if (!critical) return;
+      scheduleHallRetry(tab, 'http-' + info.statusCode);
     });
 
     ipcRenderer.on('flash-quality-update', (event, quality) => {

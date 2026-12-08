@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>隐藏设置</title>
+<style>
+  :root {
+    --bg: linear-gradient(160deg,#d6f5ec 0%,#e6fbf4 100%);
+    --panel: rgba(255,255,255,0.88);
+    --border: rgba(13,148,136,0.20);
+    --text: #1e2a37;
+    --sub: #7c8794;
+    --accent: #0d9488;
+    --accent2: #2dd4bf;
+    --accentText: #ffffff;
+    --hover: rgba(13,148,136,0.12);
+    --shadow: rgba(13,148,136,0.25);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    overflow: hidden;
+    font-size: 13px;
+  }
+  .titlebar {
+    flex: 0 0 42px;
+    height: 42px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+  .titlebar .title { font-size: 13.5px; font-weight: 600; letter-spacing: .3px; }
+  .titlebar .sp { flex: 1; }
+  .winbtn {
+    width: 34px; height: 28px;
+    border: none; background: transparent;
+    color: var(--sub); border-radius: 6px;
+    cursor: pointer; font-size: 14px;
+    -webkit-app-region: no-drag;
+  }
+  .winbtn:hover { background: var(--hover); color: var(--text); }
+  .winbtn.close:hover { background: #ef4444; color: #fff; }
+  main { flex: 1; overflow: auto; padding: 18px; scrollbar-width: none; }
+  main::-webkit-scrollbar { width: 0; height: 0; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 8px 24px var(--shadow);
+    padding: 18px;
+  }
+  .empty {
+    min-height: 240px;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center; gap: 10px;
+  }
+  .empty .big, .loaded .big { font-size: 16px; font-weight: 600; }
+  .empty .sub, .loaded .sub { color: var(--sub); font-size: 12px; line-height: 1.7; }
+  .btn {
+    height: 34px; padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--panel);
+    color: var(--text);
+    font-family: inherit; font-size: 13px;
+    cursor: pointer;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accentText);
+    font-weight: 600;
+  }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.danger { color: #b91c1c; border-color: rgba(185,28,28,.25); background: rgba(239,68,68,.08); }
+  .btn.danger:hover { background: rgba(239,68,68,.16); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .kv {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 8px 14px; margin-top: 14px;
+    font-size: 12px; color: var(--sub);
+  }
+  .kv b { display: block; color: var(--text); font-weight: 500; margin-top: 2px; word-break: break-all; }
+  .hint { margin-top: 12px; color: var(--sub); font-size: 12px; line-height: 1.7; }
+  .msg { min-height: 18px; margin-top: 10px; font-size: 12px; color: var(--sub); white-space: pre-wrap; }
+  .msg.err { color: #b91c1c; }
+  .msg.ok { color: var(--accent); }
+  details { margin-top: 14px; font-size: 12px; color: var(--sub); }
+  details summary { cursor: pointer; color: var(--accent); }
+  .filelist {
+    margin-top: 8px; max-height: 150px; overflow: auto;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: rgba(255,255,255,.45); padding: 6px 8px;
+    scrollbar-width: none;
+  }
+  .filelist::-webkit-scrollbar { width: 0; height: 0; }
+  .filelist div { padding: 2px 0; font-size: 11px; color: var(--text); word-break: break-all; }
+  code { background: rgba(13,148,136,.08); border: 1px solid var(--border); border-radius: 4px; padding: 0 3px; }
+  .resource-title { font-size: 14px; font-weight: 600; }
+  .resource-sub { margin-top: 3px; color: var(--sub); font-size: 12px; line-height: 1.7; }
+  #toast {
+    position: fixed; right: 16px; bottom: 14px;
+    padding: 7px 12px; border-radius: 8px;
+    background: var(--panel); border: 1px solid var(--border);
+    color: var(--text); box-shadow: 0 6px 18px var(--shadow);
+    font-size: 12px; display: none; max-width: 80%;
+  }
+</style>
+</head>
+<body>
+  <div class="titlebar">
+    <span class="title">隐藏设置</span>
+    <span class="sp"></span>
+    <button class="winbtn" id="btnMin" title="最小化">—</button>
+    <button class="winbtn close" id="btnClose" title="关闭">×</button>
+  </div>
+
+  <main>
+    <div class="card">
+      <div id="emptyView" class="empty">
+        <div class="big">还没有导入奥义视频</div>
+        <button class="btn primary" id="btnImportEmpty">导入 ZIP</button>
+      </div>
+
+      <div id="loadedView" class="loaded" style="display:none">
+        <div class="big" id="loadedTitle">已导入 0 个视频</div>
+        <div class="row">
+          <button class="btn primary" id="btnImport">重新导入</button>
+          <button class="btn danger" id="btnDelete">删除全部</button>
+          <button class="btn" id="btnOpen">打开目录</button>
+        </div>
+      </div>
+
+      <div class="msg" id="msg"></div>
+    </div>
+  </main>
+
+  <div id="toast"></div>
+
+<script>
+  const { ipcRenderer } = require('electron');
+  const $ = (id) => document.getElementById(id);
+  let busy = false;
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+    return n + ' B';
+  }
+  function fmtTime(s) {
+    if (!s) return '-';
+    const d = new Date(s);
+    if (isNaN(d.getTime())) return s;
+    const p = (x) => (x < 10 ? '0' + x : String(x));
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function toast(text, err) {
+    const el = $('toast');
+    el.textContent = text;
+    el.style.color = err ? '#b91c1c' : 'var(--text)';
+    el.style.display = 'block';
+    clearTimeout(window.__toastTimer);
+    window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
+  }
+  function setMsg(text, type) {
+    const el = $('msg');
+    el.textContent = text || '';
+    el.className = 'msg' + (type ? ' ' + type : '');
+  }
+  function setBusy(v) {
+    busy = v;
+    ['btnImportEmpty', 'btnImport', 'btnDelete'].forEach((id) => { if ($(id)) $(id).disabled = v; });
+  }
+  function applyTheme(t) {
+    if (!t) return;
+    const r = document.documentElement.style;
+    if (t.bg) r.setProperty('--bg', t.bg);
+    if (t.panel) r.setProperty('--panel', t.panel);
+    if (t.border) r.setProperty('--border', t.border);
+    if (t.text) r.setProperty('--text', t.text);
+    if (t.sub) r.setProperty('--sub', t.sub);
+    if (t.accent) r.setProperty('--accent', t.accent);
+    if (t.accent2) r.setProperty('--accent2', t.accent2);
+    if (t.accentText) r.setProperty('--accentText', t.accentText);
+    if (t.hover) r.setProperty('--hover', t.hover);
+    if (t.shadow) r.setProperty('--shadow', t.shadow);
+  }
+  ipcRenderer.on('aoyi-theme', (e, t) => applyTheme(t));
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      const st = await ipcRenderer.invoke('aoyi-status');
+      if (!st || !st.ok) throw new Error((st && st.error) || '读取状态失败');
+      const has = (st.count || 0) > 0;
+      $('emptyView').style.display = has ? 'none' : 'flex';
+      $('loadedView').style.display = has ? 'block' : 'none';
+      if (has) $('loadedTitle').textContent = '已导入 ' + st.count + ' 个视频';
+      setMsg('');
+    } catch (e) {
+      setMsg(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doImport() {
+    if (busy) return;
+    setBusy(true);
+    setMsg('正在导入，请稍候…');
+    try {
+      const r = await ipcRenderer.invoke('aoyi-import');
+      if (r && r.canceled) { setMsg('已取消'); return; }
+      if (!r || !r.ok) throw new Error((r && r.error) || '导入失败');
+      setMsg('导入完成：' + r.count + ' 个文件，已对应 ' + r.mapped + '，未对应 ' + r.unmapped, 'ok');
+      toast('导入完成');
+    } catch (e) {
+      setMsg('导入失败：' + e.message, 'err');
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  $('btnImportEmpty').onclick = doImport;
+  $('btnImport').onclick = doImport;
+  $('btnDelete').onclick = async () => {
+    if (busy) return;
+    if (!confirm('确定删除当前导入的全部奥义视频？游戏会回源 CDN。')) return;
+    setBusy(true);
+    try {
+      const r = await ipcRenderer.invoke('aoyi-delete');
+      if (!r || !r.ok) throw new Error((r && r.error) || '删除失败');
+      setMsg('已删除全部导入视频', 'ok');
+      toast('已删除');
+    } catch (e) {
+      setMsg('删除失败：' + e.message, 'err');
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+  $('btnOpen').onclick = () => ipcRenderer.send('aoyi-open-dir');
+  $('btnMin').onclick = () => ipcRenderer.send('aoyi-window-minimize');
+  $('btnClose').onclick = () => ipcRenderer.send('aoyi-window-close');
+
+  refresh();
+</script>
+</body>
+</html>

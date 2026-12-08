@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "note": "HYOL 本地奥义中文名 -> 当前启动器游戏资源名；一个中文视频可对应多个资源名。映射为画面/文件名推断，允许 ZIP 内 mapping.json 覆盖。",
+  "assets": [
+    "2GUYzhouhuzhuiya.flv",
+    "3kksswlq.flv",
+    "3utkhypm.flv",
+    "5nrtCP.flv",
+    "5sskCP.flv",
+    "BanHYZR_yongye2.flv",
+    "DAHE_shujiejianglin.flv",
+    "DAITUbanwdmx.flv",
+    "DatongmuTaoshiZZXT_Yanyanzhongquan.flv",
+    "DatongmuYintuoluoSSQL.flv",
+    "DatongmuYuyiLDXR_DBTXYtexie.flv",
+    "DDLc318f.flv",
+    "erdaidazhao.flv",
+    "fengyingCP.flv",
+    "fuCP.flv",
+    "GuidengshuiyueYZ_shts.flv",
+    "HAN.flv",
+    "hanzo.flv",
+    "Hongdouaoyi.flv",
+    "JIFENGWOAILUO_shaqiang.flv",
+    "KaiSM_Yekai.flv",
+    "LAOZI.flv",
+    "luosha.flv",
+    "LUWANyjzs.flv",
+    "maohuo.flv",
+    "MianmaRzzl_HeijiuweiWeishouyu.flv",
+    "MINGRENjlm.flv",
+    "PEATDdbtx.flv",
+    "PeienTD_dibaotianxing.flv",
+    "PenenPBWS_XBTQJMZ.flv",
+    "qilin.flv",
+    "SHICANGhuanggaifeimo.flv",
+    "shuiyingCP.flv",
+    "shujiejianglin.flv",
+    "Smmjn_Dlxly.flv",
+    "tengkongpao.flv",
+    "TUYING.flv",
+    "TYLX.flv",
+    "wujizhuansheng.flv",
+    "xiaonan_shizhizhiwu.flv",
+    "XIEdzh.flv",
+    "Yongzhuanggangshou.flv",
+    "YOUyd_over.flv",
+    "YOUyd_start.flv",
+    "YUANFEIsgfj.flv",
+    "yuzhiboban_aoyi.flv",
+    "zhishui1.flv",
+    "zhishui2.flv",
+    "zjwal01.flv",
+    "ZUOZHU_xznh.flv"
+  ],
+  "hyolToAsset": {
+    "10由木人.flv": [
+      "maohuo.flv"
+    ],
+    "11小南.flv": [
+      "xiaonan_shizhizhiwu.flv"
+    ],
+    "12五影我爱罗.flv": [
+      "fengyingCP.flv"
+    ],
+    "13汉.flv": [
+      "HAN.flv"
+    ],
+    "14芙动画.flv": [
+      "fuCP.flv"
+    ],
+    "15六道斑.flv": [
+      "TYLX.flv"
+    ],
+    "16晓服佐助.flv": [
+      "ZUOZHU_xznh.flv"
+    ],
+    "18二代.flv": [
+      "erdaidazhao.flv"
+    ],
+    "19罗砂奥义.flv": [
+      "luosha.flv"
+    ],
+    "1矢仓.flv": [
+      "SHICANGhuanggaifeimo.flv"
+    ],
+    "20大蛇兜奥义.flv": [
+      "wujizhuansheng.flv"
+    ],
+    "24半藏.flv": [
+      "hanzo.flv"
+    ],
+    "25佐助麒麟.flv": [
+      "qilin.flv"
+    ],
+    "26大野木.flv": [
+      "TUYING.flv"
+    ],
+    "27鼬月读.flv": [
+      "YOUyd_over.flv",
+      "YOUyd_start.flv"
+    ],
+    "28 解斑.flv": [
+      "yuzhiboban_aoyi.flv"
+    ],
+    "29天道.flv": [
+      "PEATDdbtx.flv",
+      "PeienTD_dibaotianxing.flv"
+    ],
+    "2秽土迪达拉.flv": [
+      "DDLc318f.flv"
+    ],
+    "30须佐卡卡西.flv": [
+      "3kksswlq.flv"
+    ],
+    "31须佐佐助奥义.flv": [
+      "5sskCP.flv"
+    ],
+    "32白面奥义.flv": [
+      "DAITUbanwdmx.flv",
+      "Smmjn_Dlxly.flv"
+    ],
+    "33百机蝎.flv": [
+      "XIEdzh.flv"
+    ],
+    "34大和奥义.flv": [
+      "DAHE_shujiejianglin.flv"
+    ],
+    "35活人三代奥义.flv": [
+      "YUANFEIsgfj.flv"
+    ],
+    "36初代奥义.flv": [
+      "shujiejianglin.flv"
+    ],
+    "38秽土羽高奥义.flv": [
+      "3utkhypm.flv"
+    ],
+    "39普通鹿丸奥义.flv": [
+      "LUWANyjzs.flv"
+    ],
+    "3六道鸣人.flv": [
+      "5nrtCP.flv"
+    ],
+    "42泳装纲手奥义.flv": [
+      "Yongzhuanggangshou.flv"
+    ],
+    "44雷兽.flv": [
+      "2GUYzhouhuzhuiya.flv"
+    ],
+    "4止水.flv": [
+      "zhishui1.flv",
+      "zhishui2.flv"
+    ],
+    "5九喇嘛鸣人.flv": [
+      "MINGRENjlm.flv"
+    ],
+    "6我爱罗.flv": [
+      "JIFENGWOAILUO_shaqiang.flv"
+    ],
+    "7老紫.flv": [
+      "LAOZI.flv"
+    ],
+    "8照美冥.flv": [
+      "shuiyingCP.flv"
+    ]
+  }
+}

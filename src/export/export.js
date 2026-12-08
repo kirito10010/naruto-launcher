@@ -14,6 +14,9 @@ const KEY = Buffer.from('d796c2542916b456', 'latin1');
 const IDENTITY = { 0: '成员', 1: '精英', 2: '暗部', 3: '高层', 4: '首领', 5: '指挥官', 6: '军需官', 7: '科学家', 8: '通灵使' };
 const CAREER = { 1: '碧蓝之牙', 2: '红莲之瞳', 3: '疾风舞者', 4: '黑夜之刃', 5: '赤色岩拳' };
 const ITEM_NAME = { 11000001: '金币', 10800057: '洞穴钥匙' };
+// 唯一玩家主键：区服ID-UIN。UIN 是账号 ID，改名后不变；带上区服避免跨服组织撞号。
+// Excel 里是带 "-" 的字符串，不会被当成数字或用科学计数法显示。
+const PLAYER_ID_COL = '玩家ID';
 
 const u32 = (x) => x >>> 0;
 
@@ -98,6 +101,16 @@ function playerKey(m) {
   return [g(kf, 1), g(kf, 3)];
 }
 
+function playerIdOf(uin, sid) {
+  if (uin == null || sid == null) return '';
+  return sid + '-' + uin;
+}
+
+// 导出用的去重键：主键优先；极少数缺 sid 的记录沿用旧行为，避免漏行。
+function dedupKeyOf(uin, sid) {
+  return playerIdOf(uin, sid) || (sid + '-' + uin);
+}
+
 function fmtDur(s) {
   s = Math.floor(s || 0);
   if (s <= 0) return '离线';
@@ -138,7 +151,7 @@ function dec(cmd, p) {
 
 // ---------- 5 类数据集 ----------
 function dsMembers(m) {
-  const rows = [['成员', '职务', '组织贡献度', '职业', '等级', '战斗力', '离线时间', '组织战白名单']];
+  const rows = [[PLAYER_ID_COL, '成员', '职务', '组织贡献度', '职业', '等级', '战斗力', '离线时间', '组织战白名单']];
   const seen = new Set();
   for (const p of (m[199179] || [])) {
     const plain = dec(199179, p); if (!plain) continue;
@@ -146,9 +159,13 @@ function dsMembers(m) {
       if (fn !== 3) continue;
       const e = pb(v);
       const [uin, sid] = playerKey(e);
-      if (uin == null || seen.has(sid + '-' + uin)) continue;
-      seen.add(sid + '-' + uin);
+      if (uin == null) continue;
+      const pid = playerIdOf(uin, sid);
+      const key = dedupKeyOf(uin, sid);
+      if (seen.has(key)) continue;
+      seen.add(key);
       rows.push([
+        pid,
         sid + '区-' + txt(g(e, 2)),
         IDENTITY[g(e, 6) || 0],
         (g(e, 9) || 0) + '/' + (g(e, 10) || 0),
@@ -163,7 +180,7 @@ function dsMembers(m) {
 }
 
 function dsDonate(m) {
-  const rows = [['排行', '角色名字', '捐献贡献']];
+  const rows = [[PLAYER_ID_COL, '排行', '角色名字', '捐献贡献']];
   const seen = new Set();
   for (const p of (m[199184] || [])) {
     const plain = dec(199184, p); if (!plain) continue;
@@ -172,16 +189,19 @@ function dsDonate(m) {
       if (fn !== 10) continue;
       const e = pb(v);
       const [uin, sid] = playerKey(e);
-      if (uin == null || seen.has(sid + '-' + uin)) continue;
-      seen.add(sid + '-' + uin);
-      rows.push([seen.size, sid + '区-' + txt(g(e, 2)), g(e, 3)]);
+      if (uin == null) continue;
+      const pid = playerIdOf(uin, sid);
+      const key = dedupKeyOf(uin, sid);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push([pid, seen.size, sid + '区-' + txt(g(e, 2)), g(e, 3)]);
     }
   }
   return rows;
 }
 
 function dsRebel(m) {
-  const rows = [['排名', '玩家名', '缉拿叛忍数', '击杀数', '杰出奖']];
+  const rows = [[PLAYER_ID_COL, '排名', '玩家名', '缉拿叛忍数', '击杀数', '杰出奖']];
   const seen = new Set();
   for (const p of (m[852147] || [])) {
     const plain = dec(852147, p); if (!plain) continue;
@@ -191,14 +211,17 @@ function dsRebel(m) {
       const key = g(e, 2);
       const kf = Buffer.isBuffer(key) ? pb(key) : [];
       const uin = g(kf, 1), sid = g(kf, 3);
-      if (uin == null || seen.has(sid + '-' + uin)) continue;
-      seen.add(sid + '-' + uin);
+      if (uin == null) continue;
+      const pid = playerIdOf(uin, sid);
+      const dk = dedupKeyOf(uin, sid);
+      if (seen.has(dk)) continue;
+      seen.add(dk);
       const rewards = ga(e, 5).map((x) => {
         const it = pb(x);
         const iid = g(it, 1);
         return (ITEM_NAME[iid] || ('道具' + iid)) + (g(it, 2) || 0);
       }).join('/');
-      rows.push([g(e, 1), sid + '区-' + txt(g(e, 3)),
+      rows.push([pid, g(e, 1), sid + '区-' + txt(g(e, 3)),
         Math.floor((g(e, 6) || 0) / 600), numOrInt((g(e, 4) || 0) / 600), rewards]);
     }
   }
@@ -206,7 +229,7 @@ function dsRebel(m) {
 }
 
 function dsBeast(m) {
-  const rows = [['排行', '角色名字', '献祭通灵查克拉']];
+  const rows = [[PLAYER_ID_COL, '排行', '角色名字', '献祭通灵查克拉']];
   const seen = new Set();
   for (const p of (m[199209] || [])) {
     const plain = dec(199209, p); if (!plain) continue;
@@ -215,16 +238,19 @@ function dsBeast(m) {
       if (fn !== 7) continue;
       const e = pb(v);
       const [uin, sid] = playerKey(e);
-      if (uin == null || seen.has(sid + '-' + uin)) continue;
-      seen.add(sid + '-' + uin);
-      rows.push([seen.size, sid + '区-' + txt(g(e, 2)), g(e, 3)]);
+      if (uin == null) continue;
+      const pid = playerIdOf(uin, sid);
+      const key = dedupKeyOf(uin, sid);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push([pid, seen.size, sid + '区-' + txt(g(e, 2)), g(e, 3)]);
     }
   }
   return rows;
 }
 
 function dsGvg(m) {
-  const rows = [['名称', '职务', '参战次数', '战斗力', '战力增幅', '本周贡献']];
+  const rows = [[PLAYER_ID_COL, '名称', '职务', '参战次数', '战斗力', '战力增幅', '本周贡献']];
   const seen = new Set();
   for (const cmd of [852296, 852233]) {
     for (const p of (m[cmd] || [])) {
@@ -233,9 +259,12 @@ function dsGvg(m) {
         if (fn !== 2) continue;
         const e = pb(v);
         const [uin, sid] = playerKey(e);
-        if (uin == null || seen.has(sid + '-' + uin)) continue;
-        seen.add(sid + '-' + uin);
-        rows.push([sid + '区-' + txt(g(e, 2)), IDENTITY[g(e, 3) || 0],
+        if (uin == null) continue;
+        const pid = playerIdOf(uin, sid);
+        const key = dedupKeyOf(uin, sid);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push([pid, sid + '区-' + txt(g(e, 2)), IDENTITY[g(e, 3) || 0],
           g(e, 4), g(e, 6), g(e, 7), g(e, 8)]);
       }
     }
@@ -332,7 +361,7 @@ function isAlive(pid) {
 }
 
 // ---------- 合并表 ----------
-const MERGED_COLS = ['成员', '职务', '战斗力', '捐献贡献', '缉拿叛忍数', '献祭通灵查克拉', '参战次数'];
+const MERGED_COLS = [PLAYER_ID_COL, '成员', '职务', '战斗力', '捐献贡献', '缉拿叛忍数', '献祭通灵查克拉', '参战次数'];
 const ZERO_COLS = ['战斗力', '捐献贡献', '缉拿叛忍数', '献祭通灵查克拉', '参战次数'];
 
 function mergeRows(tables) {
@@ -341,25 +370,31 @@ function mergeRows(tables) {
   for (const t of tables) {
     const header = t.rows[0];
     const ni = header.indexOf(t.nameCol);
+    const pi = header.indexOf(PLAYER_ID_COL);
     if (ni < 0) continue;
     for (let r = 1; r < t.rows.length; r++) {
       const row = t.rows[r];
       const name = row[ni];
       if (!name) continue;
-      if (!map[name]) { map[name] = {}; order.push(name); }
+      const pid = pi >= 0 ? row[pi] : '';
+      // 优先按唯一主键合并；没有主键时才回退角色名
+      const key = pid || ('name:' + name);
+      if (!map[key]) { map[key] = {}; order.push(key); }
       header.forEach((col, ci) => {
-        if (MERGED_COLS.indexOf(col) >= 0 && map[name][col] === undefined &&
+        if (MERGED_COLS.indexOf(col) >= 0 && map[key][col] === undefined &&
             row[ci] !== '' && row[ci] !== undefined && row[ci] !== null) {
-          map[name][col] = row[ci];
+          map[key][col] = row[ci];
         }
       });
-      map[name]['成员'] = name;
+      map[key][PLAYER_ID_COL] = pid || map[key][PLAYER_ID_COL] || '';
+      // 成员表在最前，保留第一次出现的名称，避免被后面的榜单覆盖
+      if (!map[key]['成员']) map[key]['成员'] = name;
     }
   }
   const out = [MERGED_COLS.slice()];
-  for (const name of order) {
+  for (const key of order) {
     out.push(MERGED_COLS.map((c) => {
-      let v = map[name][c];
+      let v = map[key][c];
       if ((v === undefined || v === '') && ZERO_COLS.indexOf(c) >= 0) v = 0;
       return v === undefined ? '' : v;
     }));

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, nativeImage, dialog, webContents, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, nativeImage, dialog, webContents, globalShortcut, shell, powerMonitor } = require('electron');
 const updater = require('./src/core/updater');
 const path = require('path');
 const fs = require('fs');
@@ -7,8 +7,18 @@ const os = require('os');
 const capture = require('./src/capture/capture');
 const online = require('./src/core/online');
 const videoCache = require('./src/core/video-cache');
-const debugConsole = require('./src/core/debug-console');
+const aoyiStore = require('./src/core/aoyi-store');
+const assetCache = require('./src/core/asset-cache');
+const battlePrefetch = require('./src/core/battle-prefetch');
+const memoryTrim = require('./src/core/memory-trim');
+const processScheduler = require('./src/core/process-scheduler');
+const credentialCookies = require('./src/core/credential-cookies');
+const audioVolume = require('./src/core/audio-volume');
+const debugCenter = require('./src/core/debug-center');
 const urlTool = require('./src/core/url-tool');
+const maintenance = require('./src/core/maintenance');
+const shortcuts = require('./src/core/shortcuts');
+const qqgameEntry = require('./src/core/qqgame-entry');
 
 
 
@@ -133,6 +143,42 @@ if (process.argv.includes('--export-shop')) {
   return;
 }
 
+// [彩旗献礼抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+// 解析纪念商店商品列表（价格 / 限购 / 掉落 / 忍者技能 / 通灵兽属性）+ 从 CDP jsonl 取图标
+if (process.argv.includes('--export-caiqi')) {
+  const _cIdx = process.argv.indexOf('--export-caiqi');
+  const _cPid = parseInt(process.argv[_cIdx + 1], 10) || 0;
+  app.whenReady()
+    .then(() => require('./src/export/caiqi-export').runCaiqiExport({ mainPid: _cPid }))
+    .catch((e) => {
+      try {
+        fs.appendFileSync(path.join(app.getPath('userData'), 'caiqi-export-error.log'),
+          '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
+      } catch (_) {}
+    })
+    // 同 --export：避免 Electron 退出流程在 teardown 阶段崩溃
+    .finally(() => setTimeout(() => process.exit(0), 200));
+  return;
+}
+
+// [战场的召唤抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+// 解析兑换商店两阵营商品（价格 / 限购 / 掉落）+ 从 CDP jsonl 取图标
+if (process.argv.includes('--export-battlefield')) {
+  const _bIdx = process.argv.indexOf('--export-battlefield');
+  const _bPid = parseInt(process.argv[_bIdx + 1], 10) || 0;
+  app.whenReady()
+    .then(() => require('./src/export/battlefield-export').runBattlefieldExport({ mainPid: _bPid }))
+    .catch((e) => {
+      try {
+        fs.appendFileSync(path.join(app.getPath('userData'), 'battlefield-export-error.log'),
+          '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
+      } catch (_) {}
+    })
+    // 同 --export：避免 Electron 退出流程在 teardown 阶段崩溃
+    .finally(() => setTimeout(() => process.exit(0), 200));
+  return;
+}
+
 // 单实例锁：只允许一个启动器实例。
 // 注意必须在 --export 分支之后（导出子进程要能独立运行，不能被锁拦掉）。
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -147,7 +193,12 @@ app.on('second-instance', () => {
 
 const DEFAULT_URL = 'https://huoying.qq.com/';
 const LOG_FILE = path.join(app.getPath('userData'), 'launcher.log');
+const AOYI_ROOT = path.join(app.getPath('userData'), 'aoyi');
+const AOYI_VIDEO_DIR = path.join(AOYI_ROOT, 'videos');
+const AOYI_MANIFEST = path.join(AOYI_ROOT, 'manifest.json');
+let aoyiStartupReady = false;
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
+const RUN_STATE_FILE = path.join(app.getPath('userData'), 'run-state.json');
 const CURRENT_VERSION = app.getVersion();
 
 // Flash 默认版本迁移标记：
@@ -159,6 +210,9 @@ const FLASH_DEFAULT_CHOICE = 'system';   // system = 内置国内版 34.0.0.376�
 // 1.14.0 一次性重置用户设置：升级后旧设置全部恢复默认，仅此一次。
 // 注意：以后发版不要再改这个值，否则会再次强制重置。
 const SETTINGS_RESET_ID = '1.14.0';
+// 2.4.2：旧版「异常退出自动降级」把大量用户的「强制启用 GPU」误关掉了。
+// 升级后强制恢复一次，之后仍允许用户手动关闭（不要再改这个值）。
+const FORCE_GPU_RESTORE_ID = '2.4.2';
 const DEFAULT_SETTINGS = {
   theme: 'mint',
   tabDisplayMode: 'sidebar',
@@ -180,10 +234,28 @@ const DEFAULT_SETTINGS = {
   flashQualityDefault: '2.3.2',
   gameEntry: 'qqgame',
   uiScale: 0,
+  // 高性能电源计划（启动切换，退出恢复）
+  boostPower: true,
+  // 游戏静态资源本地缓存（跨账号共享，默认开启）
+  assetCache: true,
+  // 旧配置兼容字段：产品不加载第三方 SWF 补丁，始终停用
+  fixedTimestep: false,
+  // 用户停用的 SWF 补丁 id（清单 patches[].id）
+  patchDisabled: [],
+  trimBackgroundMemory: true,
+  battlePrefetch: true,
   // 静音状态跨启动保持
   muted: false,
+  // 游戏音量（0~100，独立于静音开关）
+  audioVolume: 100,
+  // 黑屏/白屏检测（调试中心环境页开关，默认关闭）
+  blankWatch: false,
   // 变速控件位置：panel = 更多侧栏按钮组，toolbar = 顶栏下拉框
   speedUi: 'panel',
+  // 游戏窗口快捷键（动作 id → chord，缺省用 src/core/shortcuts.js 默认值）
+  shortcuts: {},
+  // 各启动项独立偏好（按 launcherId 命名空间，火影不读取）
+  launcherPrefs: {},
   settingsResetId: SETTINGS_RESET_ID
 };
 
@@ -199,8 +271,8 @@ const THEMES = {
     panelBorder: 'rgba(13,148,136,0.20)',
     text: '#1e2a37',
     sub: '#7c8794',
-    accent: '#0d9488',
-    accent2: '#2dd4bf',
+    accent: '#14b8a6',
+    accent2: '#5eead4',
     accentText: '#ffffff',
     hover: 'rgba(13,148,136,0.12)',
     shadow: 'rgba(13,148,136,0.25)',
@@ -219,8 +291,8 @@ const THEMES = {
     panelBorder: 'rgba(37,99,235,0.20)',
     text: '#17233a',
     sub: '#7a8699',
-    accent: '#2563eb',
-    accent2: '#60a5fa',
+    accent: '#3b82f6',
+    accent2: '#93c5fd',
     accentText: '#ffffff',
     hover: 'rgba(37,99,235,0.12)',
     shadow: 'rgba(37,99,235,0.25)',
@@ -239,8 +311,8 @@ const THEMES = {
     panelBorder: 'rgba(109,40,217,0.20)',
     text: '#281c3a',
     sub: '#887a99',
-    accent: '#6d28d9',
-    accent2: '#a78bfa',
+    accent: '#8b5cf6',
+    accent2: '#c4b5fd',
     accentText: '#ffffff',
     hover: 'rgba(109,40,217,0.12)',
     shadow: 'rgba(109,40,217,0.25)',
@@ -259,8 +331,8 @@ const THEMES = {
     panelBorder: 'rgba(219,39,119,0.20)',
     text: '#3a1e2c',
     sub: '#997d8c',
-    accent: '#db2777',
-    accent2: '#f472b6',
+    accent: '#ec4899',
+    accent2: '#f9a8d4',
     accentText: '#ffffff',
     hover: 'rgba(219,39,119,0.12)',
     shadow: 'rgba(219,39,119,0.25)',
@@ -279,8 +351,8 @@ const THEMES = {
     panelBorder: 'rgba(220,38,38,0.20)',
     text: '#3a1c1c',
     sub: '#9b7c7c',
-    accent: '#dc2626',
-    accent2: '#fb7185',
+    accent: '#f43f5e',
+    accent2: '#fda4af',
     accentText: '#ffffff',
     hover: 'rgba(220,38,38,0.12)',
     shadow: 'rgba(220,38,38,0.25)',
@@ -299,8 +371,8 @@ const THEMES = {
     panelBorder: 'rgba(217,119,6,0.22)',
     text: '#3a2c14',
     sub: '#9a8a6d',
-    accent: '#d97706',
-    accent2: '#fbbf24',
+    accent: '#f59e0b',
+    accent2: '#fcd34d',
     accentText: '#ffffff',
     hover: 'rgba(217,119,6,0.12)',
     shadow: 'rgba(217,119,6,0.25)',
@@ -319,8 +391,8 @@ const THEMES = {
     panelBorder: 'rgba(22,163,74,0.20)',
     text: '#1c3323',
     sub: '#7b8f80',
-    accent: '#16a34a',
-    accent2: '#4ade80',
+    accent: '#22c55e',
+    accent2: '#86efac',
     accentText: '#ffffff',
     hover: 'rgba(22,163,74,0.12)',
     shadow: 'rgba(22,163,74,0.25)',
@@ -339,8 +411,8 @@ const THEMES = {
     panelBorder: 'rgba(120,53,15,0.22)',
     text: '#372a1c',
     sub: '#94836f',
-    accent: '#92400e',
-    accent2: '#d97706',
+    accent: '#c2410c',
+    accent2: '#fdba74',
     accentText: '#ffffff',
     hover: 'rgba(120,53,15,0.12)',
     shadow: 'rgba(120,53,15,0.25)',
@@ -360,7 +432,7 @@ const THEMES = {
     text: '#e6edf3',
     sub: '#8b97a6',
     accent: '#38bdf8',
-    accent2: '#22d3ee',
+    accent2: '#67e8f9',
     accentText: '#04231f',
     hover: 'rgba(56,189,248,0.14)',
     shadow: 'rgba(0,0,0,0.5)',
@@ -380,7 +452,7 @@ const THEMES = {
     text: '#e5e5e5',
     sub: '#9a9a9a',
     accent: '#d4d4d8',
-    accent2: '#a1a1aa',
+    accent2: '#e4e4e7',
     accentText: '#111111',
     hover: 'rgba(212,212,216,0.14)',
     shadow: 'rgba(0,0,0,0.5)',
@@ -406,6 +478,16 @@ function readConfigSync() {
       const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
       // 1.14.0 一次性重置：旧设置不参与本次启动的抓包 / GPU / 软件渲染判定
       if (cfg.settingsResetId !== SETTINGS_RESET_ID) return {};
+      // 2.4.2 一次性恢复「强制启用 GPU」：旧版的异常退出误判会自动把它关掉，
+      // 这里在读取早期配置时就恢复，保证本次启动的命令行 GPU 开关也是开启的。
+      // 同时清掉遗留的 gpuCrashAt/gpuCrashReason，避免升级后再弹一次降级提示。
+      if (cfg.forceGpuRestoreId !== FORCE_GPU_RESTORE_ID) {
+        cfg.forceGpu = true;
+        cfg.forceGpuRestoreId = FORCE_GPU_RESTORE_ID;
+        delete cfg.gpuCrashAt;
+        delete cfg.gpuCrashReason;
+        try { writeConfigAtomic(JSON.stringify(cfg, null, 2)); } catch (e) { /* ignore */ }
+      }
       return cfg;
     }
   } catch (e) {
@@ -419,8 +501,10 @@ const EARLY_CONFIG = readConfigSync();
 //           / quiz（题库抓包 → 解析「考官红豆·忍者检测」题目，导出 JSON）
 //           / miao（题库抓包 → 解析「喵问答」题目 + 配图，导出 JSON）
 //           / shop（商城特惠抓包 → 商品/限购/折扣价/时间范围 + 商品图片，导出 JSON）
+//           / caiqi（彩旗献礼纪念商店 → 商品/价格/限购/掉落/忍者技能 + 图片，导出 JSON）
+//           / battlefield（战场的召唤兑换商店 → 两阵营商品/价格/限购/掉落 + 图片，导出 JSON）
 function normalizeCaptureMode(v) {
-  if (v === 'off' || v === 'stats' || v === 'full' || v === 'quiz' || v === 'miao' || v === 'shop') return v;
+  if (v === 'off' || v === 'stats' || v === 'full' || v === 'quiz' || v === 'miao' || v === 'shop' || v === 'caiqi' || v === 'battlefield') return v;
   return v === true ? 'stats' : 'off';   // 兼容老的 captureEnabled: true
 }
 
@@ -433,14 +517,19 @@ function normalizeFlashQuality(v) {
 // preload 只能保证主 frame；QQ 游戏大厅入口把游戏放在 iframe 里，
 // 这里用 CDP 把同一份补丁注入 guest 的每个新文档（含子 frame）。
 function flashQualityPatchSource(quality) {
-  if (quality !== 'low' && quality !== 'medium') return '';
-  const file = quality === 'low' ? 'flash-quality-low-preload.js' : 'flash-quality-medium-preload.js';
   try {
-    return fs.readFileSync(path.join(__dirname, 'src', 'ui', file), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, 'src', 'ui', 'flash-tune-preload.js'), 'utf8');
+    // 注入到子 frame 时没有 require，取不到同步 IPC，这里直接烘焙当前画质
+    return src.replace("var QUALITY = 'low';", "var QUALITY = '" + normalizeFlashQuality(quality) + "';");
   } catch (e) {
     return '';
   }
 }
+
+// preload 通过同步 IPC 取当前画质（Flash preload 执行时 config 已加载完成）
+ipcMain.on('flash-quality-sync', (event) => {
+  event.returnValue = normalizeFlashQuality(config.flashQuality);
+});
 
 function attachFlashQualityPatch(wc) {
   if (!wc || wc.isDestroyed()) return;
@@ -479,6 +568,13 @@ function normalizeGameOpacity(v) {
   return Math.max(0.1, Math.min(1, n));
 }
 
+// 游戏音量：0~100（独立于静音开关）
+function normalizeAudioVolume(v) {
+  const n = Math.round(Number(v));
+  if (!isFinite(n)) return 100;
+  return Math.max(0, Math.min(100, n));
+}
+
 // 统一设置所有游戏窗口透明度（滑杆 / Ctrl+←→ 都走这里）
 function applyGameOpacity(pct) {
   const op = normalizeGameOpacity(Number(pct) / 100);
@@ -508,6 +604,8 @@ function getRenderConfig() {
 const CAPTURE_MODE =
   process.argv.includes('--capture-full') ? 'full' :
   process.argv.includes('--capture-miao') ? 'miao' :
+  process.argv.includes('--capture-caiqi') ? 'caiqi' :
+  process.argv.includes('--capture-battlefield') ? 'battlefield' :
   (process.argv.includes('--capture-traffic') || process.env.NARUTO_CAPTURE === '1') ? 'stats' :
   normalizeCaptureMode(
     EARLY_CONFIG.captureMode !== undefined ? EARLY_CONFIG.captureMode : EARLY_CONFIG.captureEnabled
@@ -526,12 +624,33 @@ function consumeCaptureModeOnce() {
 }
 
 let launcherWindow = null;
+let aoyiManagerWindow = null;
 let gameWindows = [];
 let lastGameWin = null;
 const bossHiddenWindows = new Set();
 
 function gameWinAlive(w) {
   return !!(w && !w.isDestroyed());
+}
+
+// QQ 游戏大厅入口：关键资源 403/429/5xx 上报给宿主窗口，由 game.html 决定是否退避重试
+function routeHallHttpError(info) {
+  if (!info || !info.webContentsId) return;
+  let host = null;
+  try {
+    const wc = webContents.fromId(info.webContentsId);
+    host = wc && !wc.isDestroyed() ? wc.hostWebContents : null;
+  } catch (e) { /* ignore */ }
+  if (!host) {
+    for (const g of gameWindows) {
+      if (gameWinAlive(g.win) && g.guests.some((x) => x.id === info.webContentsId)) {
+        host = g.win.webContents;
+        break;
+      }
+    }
+  }
+  if (!host || host.isDestroyed()) return;
+  try { host.send('hall-http-error', info); } catch (e) { /* ignore */ }
 }
 
 // 老板键：先还原被隐藏的游戏窗口；没有隐藏窗口时，隐藏当前 / 最后一个游戏窗口
@@ -561,6 +680,10 @@ function toggleBossKey(explicitWin) {
 let gameWindowSlotCounter = 0;
 let tray = null;
 let isQuitting = false;
+// 与退出意图分开：托盘/重启 IPC 会提前设置 isQuitting，不能据此跳过持久化。
+let quitCleanupStarted = false;
+// 系统关机/重启中：此时子进程被系统结束属于正常现象，不能当成显卡崩溃处理
+let shutdownInProgress = false;
 
 let logBuffer = [];
 const MAX_LOG_BUFFER = 10;
@@ -578,27 +701,206 @@ let isAudioMuted = false;
 
 let config = Object.assign({}, DEFAULT_SETTINGS);
 
-// 游戏优先：整体设为 ABOVE_NORMAL（不是 HIGH），避免多开时所有进程互相抢占；
-// 非活跃标签的渲染进程会单独降到 NORMAL（见 set-tab-priority）。
+// ---------- 高性能电源计划 ----------
+const HIGH_PERFORMANCE_SCHEME = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
+const POWER_PLAN_FILE = path.join(app.getPath('userData'), 'power-plan.json');
+
+function readActivePowerScheme() {
+  try {
+    const r = spawnSync('powercfg.exe', ['/getactivescheme'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    if (r.error || r.status !== 0) return '';
+    const m = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(String(r.stdout || ''));
+    return m ? m[1].toLowerCase() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function setActivePowerScheme(guid) {
+  if (!guid) return false;
+  try {
+    const r = spawnSync('powercfg.exe', ['/setactive', guid], { windowsHide: true, timeout: 5000 });
+    return !r.error && r.status === 0;
+  } catch (e) {
+    return false;
+  }
+}
+
+function readSavedPowerScheme() {
+  try {
+    const data = JSON.parse(fs.readFileSync(POWER_PLAN_FILE, 'utf8'));
+    return data && data.scheme ? String(data.scheme) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function applyPowerPlan() {
+  if (process.platform !== 'win32') return;
+  if (config.boostPower === false) {
+    restorePowerPlan();
+    return;
+  }
+  const active = readActivePowerScheme();
+  if (!active) return;
+  if (active === HIGH_PERFORMANCE_SCHEME) return;
+  // 第一次切换时记录原方案；上次异常退出遗留的记录不要覆盖
+  if (!readSavedPowerScheme()) {
+    try { fs.writeFileSync(POWER_PLAN_FILE, JSON.stringify({ scheme: active }), 'utf8'); } catch (e) { /* ignore */ }
+  }
+  if (setActivePowerScheme(HIGH_PERFORMANCE_SCHEME)) {
+    log('已切换到高性能电源计划（退出时恢复）');
+  } else {
+    log('切换高性能电源计划失败（可能无权限）', 'WARN');
+  }
+}
+
+function restorePowerPlan() {
+  if (process.platform !== 'win32') return;
+  const saved = readSavedPowerScheme();
+  if (!saved) {
+    if (fs.existsSync(POWER_PLAN_FILE)) log('读取原电源计划失败，保留记录以便下次恢复', 'WARN');
+    return;
+  }
+  const active = readActivePowerScheme();
+  if (!active) {
+    log('查询当前电源计划失败，保留记录以便下次恢复', 'WARN');
+    return;
+  }
+  // 只在实际仍为高性能时恢复，避免覆盖用户手动切换的方案
+  if (active === HIGH_PERFORMANCE_SCHEME) {
+    if (!setActivePowerScheme(saved)) {
+      log('恢复原电源计划失败，保留记录以便下次恢复', 'WARN');
+      return;
+    }
+    log('已恢复原电源计划');
+  } else {
+    log('当前电源计划已被手动切换，不覆盖用户选择，清除恢复记录', 'WARN');
+  }
+  try {
+    fs.unlinkSync(POWER_PLAN_FILE);
+  } catch (e) {
+    log('删除电源计划恢复记录失败: ' + e.message, 'WARN');
+  }
+}
+
+// 游戏优先：基础 ABOVE_NORMAL；Flash PPAPI / GPU 单独 HIGH；后台标签渲染进程 NORMAL。
+const PRIORITY_HIGH = (os.constants.priority && os.constants.priority.PRIORITY_HIGH) || -14;
 const PRIORITY_ACTIVE = (os.constants.priority && os.constants.priority.PRIORITY_ABOVE_NORMAL) || -7;
 const PRIORITY_IDLE = (os.constants.priority && os.constants.priority.PRIORITY_NORMAL) || 0;
-const parkedProcessPids = new Set();
+const PRIORITY_PARKED = (os.constants.priority && os.constants.priority.PRIORITY_BELOW_NORMAL) || 10;
+let ppapiWindowMap = new Map(); // win.id -> ppapi pid（仅在可安全映射时非空）
 
 function setProcessPriority(pid, level) {
   try { os.setPriority(pid, level); } catch (e) { /* 进程可能已退出/无权限 */ }
 }
 
+function activeGameWindow() {
+  try {
+    const focused = BrowserWindow.getFocusedWindow();
+    if (focused && gameWindows.some((e) => e && e.win === focused)) return focused;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function ownedTabGuest(event, data) {
+  if (!event || !event.sender || event.sender.isDestroyed() || !data ||
+      !Number.isInteger(data.webContentsId) || data.webContentsId <= 0) return null;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const entry = gameWindows.find((e) => e && e.win === win);
+  if (!entry || !win || win.isDestroyed() || win.webContents !== event.sender) return null;
+  const wc = webContents.fromId(data.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.hostWebContents !== event.sender ||
+      (entry.guests || []).indexOf(wc) < 0) return null;
+  return { entry, wc };
+}
+
+function collectBackgroundTrimPids() {
+  const activeWin = activeGameWindow();
+  const candidates = new Set(), protectedPids = new Set();
+  for (const entry of gameWindows) {
+    if (!entry || !entry.win || entry.win.isDestroyed()) continue;
+    try { protectedPids.add(entry.win.webContents.getOSProcessId()); } catch (e) {}
+    const focused = entry.win === activeWin;
+    const guests = (entry.guests || []).filter((g) => g && !g.isDestroyed());
+    const knownActive = guests.some((g) => g.id === entry.activeGuestId);
+    for (const guest of guests) {
+      try {
+        const pid = guest.getOSProcessId();
+        if (!pid) continue;
+        // 活跃 ID 尚未同步时保护整个前台窗口；共享 PID 以保护方为准。
+        if (focused && (!knownActive || guest.id === entry.activeGuestId || guest.__tabStateKnown !== true)) {
+          protectedPids.add(pid);
+        } else candidates.add(pid);
+      } catch (e) {}
+    }
+    const ppapiPid = ppapiWindowMap.get(entry.win.id);
+    if (ppapiPid) (focused ? protectedPids : candidates).add(ppapiPid);
+  }
+  return Array.from(candidates).filter((pid) => !protectedPids.has(pid));
+}
+
 function applyProcessPriority() {
   if (process.platform !== 'win32' || typeof os.setPriority !== 'function') return;
-  const base = (config.highPriority !== false) ? PRIORITY_ACTIVE : PRIORITY_IDLE;
-  const pids = new Set();
-  try { pids.add(process.pid); } catch (e) {}
-  try {
-    app.getAppMetrics().forEach((m) => { if (m && m.pid) pids.add(m.pid); });
-  } catch (e) { /* ignore */ }
-  for (const pid of pids) {
-    // 已停放到后台的渲染进程保持 NORMAL，避免 15 秒补设时又被抬回高优先级
-    setProcessPriority(pid, parkedProcessPids.has(pid) ? PRIORITY_IDLE : base);
+  const boost = config.highPriority !== false;
+  const base = boost ? PRIORITY_ACTIVE : PRIORITY_IDLE;
+  const activeWin = activeGameWindow();
+  let metrics = [];
+  try { metrics = app.getAppMetrics() || []; } catch (e) { metrics = []; }
+
+  // 同一 OS PID 可能被多个宿主/guest 共享：聚合后一次设定，前台保护优先。
+  const rendererLevels = new Map();
+  const offer = (pid, level) => {
+    if (pid) rendererLevels.set(pid, rendererLevels.has(pid) ? Math.min(rendererLevels.get(pid), level) : level);
+  };
+  // 宿主窗口：当前窗口稍高，其余普通
+  for (const entry of gameWindows) {
+    if (!entry || !entry.win || entry.win.isDestroyed()) continue;
+    let pid = 0;
+    try { pid = entry.win.webContents.getOSProcessId(); } catch (e) { pid = 0; }
+    if (!pid) continue;
+    offer(pid, entry.win === activeWin ? base : PRIORITY_IDLE);
+  }
+
+  // 游戏标签渲染进程：当前窗口的当前标签优先，其余让路
+  for (const entry of gameWindows) {
+    if (!entry || !entry.win || entry.win.isDestroyed()) continue;
+    const guests = entry.guests || [];
+    const knownActive = guests.some((g) => g && !g.isDestroyed() && g.id === entry.activeGuestId);
+    for (const guest of guests) {
+      if (!guest || guest.isDestroyed()) continue;
+      let pid = 0;
+      try { pid = guest.getOSProcessId(); } catch (e) { pid = 0; }
+      if (!pid) continue;
+      const isActiveGuest = entry.win === activeWin &&
+        (!knownActive || guest.id === entry.activeGuestId || guest.__tabStateKnown !== true);
+      offer(pid, isActiveGuest ? base : PRIORITY_IDLE);
+    }
+  }
+  rendererLevels.forEach((level, pid) => setProcessPriority(pid, level));
+
+  // GPU：Flash 合成依赖它
+  for (const m of metrics) {
+    if (m && m.pid > 0 && String(m.type || '') === 'GPU') {
+      setProcessPriority(m.pid, boost ? PRIORITY_HIGH : PRIORITY_IDLE);
+    }
+  }
+
+  // PPAPI：只有能可靠映射到窗口时才拆前后台，否则全部保持 HIGH
+  const windows = gameWindows
+    .filter((e) => e && e.win && !e.win.isDestroyed() && e.firstGuestAt)
+    .map((e) => ({ id: e.win.id, firstGuestAt: e.firstGuestAt }));
+  const map = boost ? processScheduler.mapPpapiToWindows(windows, metrics) : null;
+  ppapiWindowMap = map || new Map();
+  const activeWinId = activeWin ? activeWin.id : 0;
+  const activePid = activeWinId && map ? map.get(activeWinId) : 0;
+  for (const m of processScheduler.pluginMetrics(metrics)) {
+    if (!m || !m.pid) continue;
+    let level = boost ? PRIORITY_HIGH : PRIORITY_IDLE;
+    if (boost && map && activePid && !/broker/i.test(String(m.type || ''))) {
+      level = m.pid === activePid ? PRIORITY_HIGH : PRIORITY_PARKED;
+    }
+    setProcessPriority(m.pid, level);
   }
 }
 
@@ -607,6 +909,8 @@ const ACCOUNTS_ENC_FILE = path.join(app.getPath('userData'), 'accounts.dat');
 const ACCOUNTS_MAGIC = 'HYOL-ACC-1:';
 let accounts = [];
 let accountsLoaded = false;
+// 与“已尝试加载/是否允许写入”分开；未知账号集合不能授权清理分区。
+let accountsTrusted = false;
 // 解密失败时锁住写入：避免用空列表覆盖掉原文件（可能只是系统组件临时不可用）
 let accountsStorageLocked = false;
 let accountStorageErrorShown = false;
@@ -751,40 +1055,56 @@ function removePlaintextAccounts() {
 function loadAccounts(force) {
   if (accountsLoaded && !force) return;
   accountsLoaded = false;
+  accountsTrusted = false;
   // 强制重读时复位保护状态：用户可能已经删掉损坏的 accounts.dat
   accountsStorageLocked = false;
+  // existsSync 会把 EACCES 等错误当成不存在；只有可靠的 ENOENT 才是首次空集合。
+  function accountFileExists(file) {
+    try {
+      if (!fs.statSync(file).isFile()) throw new Error('账号路径不是文件');
+      return true;
+    } catch (e) {
+      if (e.code === 'ENOENT') return false;
+      throw e;
+    }
+  }
   try {
-    if (fs.existsSync(ACCOUNTS_ENC_FILE)) {
-      try {
+    try {
+      if (accountFileExists(ACCOUNTS_ENC_FILE)) {
         accounts = readEncryptedAccounts();
         accountsLoaded = true;
         migrateAccountsByZone();
         sanitizeCredentials();
         // 加密文件已经可用，顺手清掉历史遗留的明文文件
         removePlaintextAccounts();
+        accountsTrusted = true;
         log(`账号已加载: ${accounts.length} 个（加密文件）`);
         return;
-      } catch (e) {
-        log('解密账号文件失败: ' + e.message, 'ERROR');
-        accountsStorageLocked = true;
-        accounts = [];
-        // 保留原文件，另存一份现场用于排查，绝不覆盖
-        try { fs.copyFileSync(ACCOUNTS_ENC_FILE, ACCOUNTS_ENC_FILE + '.corrupt'); } catch (_) { /* ignore */ }
-        try {
-          dialog.showErrorBox('账号文件无法解密',
-            '账号文件无法解密，可能是系统组件暂时不可用，或文件来自其他电脑 / 其他 Windows 账号。\n\n' +
-            '为避免覆盖数据，本次启动不会写入账号文件。\n' +
-            '如需重新开始，可先备份后删除 accounts.dat。\n\n' + e.message);
-        } catch (_) { /* ignore */ }
       }
+    } catch (e) {
+      log('解密账号文件失败: ' + e.message, 'ERROR');
+      accountsStorageLocked = true;
+      accountsLoaded = false;
+      accountsTrusted = false;
+      accounts = [];
+      // 保留原文件，另存一份现场用于排查，绝不覆盖
+      try { fs.copyFileSync(ACCOUNTS_ENC_FILE, ACCOUNTS_ENC_FILE + '.corrupt'); } catch (_) { /* ignore */ }
+      try {
+        dialog.showErrorBox('账号文件无法解密',
+          '账号文件无法解密，可能是系统组件暂时不可用，或文件来自其他电脑 / 其他 Windows 账号。\n\n' +
+          '为避免覆盖数据，本次启动不会写入账号文件。\n' +
+          '如需重新开始，可先备份后删除 accounts.dat。\n\n' + e.message);
+      } catch (_) { /* ignore */ }
     }
-
-    if (fs.existsSync(ACCOUNTS_FILE)) {
+    if (accountFileExists(ACCOUNTS_FILE)) {
       const data = fs.readFileSync(ACCOUNTS_FILE, 'utf8');
-      accounts = JSON.parse(data);
+      const parsed = JSON.parse(data);
+      if (!Array.isArray(parsed)) throw new Error('账号文件内容不是数组');
+      accounts = parsed;
       migrateAccountsByZone();
       sanitizeCredentials();
       accountsLoaded = true;
+      accountsTrusted = true;
       // 加密迁移失败不能把已解析出来的账号丢掉：继续用明文文件跑，只提示一次
       try {
         writeEncryptedAccounts();
@@ -801,11 +1121,16 @@ function loadAccounts(force) {
       return;
     }
 
-    if (!accounts.length) log('账号文件不存在，使用空列表');
+    accounts = [];
+    accountsTrusted = !accountsStorageLocked;
+    if (accountsTrusted) log('账号文件不存在，使用空列表');
     accountsLoaded = true;
   } catch (e) {
     log('加载账号失败: ' + e.message, 'WARN');
     accounts = [];
+    accountsLoaded = false;
+    accountsTrusted = false;
+    accountsStorageLocked = true;
   }
 }
 
@@ -1064,11 +1389,11 @@ function updateAccount(accountId, qq, password, windowName) {
   return false;
 }
 
-// ========== 账号凭证（skey 直连，借鉴 GameLauncher） ==========
+// ========== 账号凭证（skey 直连） ==========
 const QQGAME_ENTRY_URL = 'https://minigame.qq.com/plat/social_hall/app_frame/?appid=10190';
 const CREDENTIAL_COOKIE_NAMES = [
   'skey', 'uin', 'p_uin', 'p_skey', 'pt2gguin', 'luin', 'ptui_loginuin',
-  'openid', 'access_token', 'openkey', 'pf', 'pfkey'
+  'pt4_token', 'openid', 'access_token', 'openkey', 'pf', 'pfkey'
 ];
 
 function normalizeUinValue(raw) {
@@ -1094,10 +1419,8 @@ function parseZoneFromUrl(url) {
 }
 
 function isCredentialUsable(cred) {
-  if (!cred || !cred.skey || !cred.login_url) return false;
-  if (!cred.expires_at) return true;
-  const t = new Date(cred.expires_at).getTime();
-  return isFinite(t) ? t > Date.now() : true;
+  // 软过期：expires_at 只用于展示，不阻止注入；实际失效由 expired_at 标记
+  return !!(cred && cred.skey && cred.login_url);
 }
 
 
@@ -1273,8 +1596,14 @@ async function captureCredentialFromGuest(guest, url) {
     account.credential = credential;
     account.lastZoneId = zoneKey;
     delete account.credentials;
+    // 同一 QQ 的其它区服共用最新 skey/cookies，避免旧区票据覆盖新会话；
+    // 各自保留 login_url / zone_id / zone_name。
+    const shared = credentialCookies.shareCredential(accounts, account, credential, normalizeUinValue);
     saveAccounts();
     broadcastAccountsChanged();
+    if (shared > 0) {
+      log('[credential] 已同步最新凭证到同 QQ 的 ' + shared + ' 个区服');
+    }
     log('[credential] ' + (autoCreated ? '已自动保存新账号: ' : '已保存账号凭证: ') + account.qq + ' 区服=' + (zone.zone_name || zone.zone_id || '-'));
   } catch (e) {
     log('[credential] 抓取失败: ' + e.message, 'WARN');
@@ -1299,10 +1628,28 @@ function attachCredentialCapture(guest) {
   guest.on('did-frame-navigate', (e, url) => onUrl(url));
 }
 
+// 分区已有存活游戏页时，不再写入旧凭证，避免覆盖新 skey
+function partitionHasLiveGuest(ses) {
+  try {
+    return require('electron').webContents.getAllWebContents().some(function (wc) {
+      if (!wc || wc.isDestroyed()) return false;
+      const type = wc.getType();
+      if (type !== 'webview' && type !== 'browserView') return false;
+      return wc.session === ses;
+    });
+  } catch (e) {
+    return false;
+  }
+}
+
 // 把凭证里的 cookie 原样写回指定分区
 ipcMain.handle('apply-credential', async (event, partition, cred) => {
   if (!partition || !cred || !cred.login_url) return false;
   const ses = require('electron').session.fromPartition(partition);
+  if (partitionHasLiveGuest(ses)) {
+    log('[credential] 分区正在使用，跳过凭证覆盖 → ' + partition);
+    return false;
+  }
   // 没有真实到期时间就写成会话 cookie，不再伪造 7 天
   const expSec = cred.expires_at ? Math.round(new Date(cred.expires_at).getTime() / 1000) : 0;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1323,39 +1670,39 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
       const v = normalizeUinValue(c.value);
       if (expectedUin && v && v !== expectedUin) continue;
     }
-    const domain = c.domain || '.huoying.qq.com';
-    const url = /(^|\.)ptlogin2\.qq\.com$/i.test(domain) ? 'https://xui.ptlogin2.qq.com/' : 'https://game.huoying.qq.com/';
-    const cookie = {
-      url: url,
-      name: c.name,
-      value: c.value,
-      domain: domain,
-      path: c.path || '/',
-      secure: !!c.secure,
-      httpOnly: !!c.httpOnly
-    };
-    const rawExp = c.expirationDate || expSec;
-    const exp = rawExp > nowSec ? rawExp : 0;
-    if (exp) cookie.expirationDate = exp;
+    const details = credentialCookies.cookieSetDetails(c, nowSec, expSec);
+    if (!details) {
+      log('[credential] 跳过非法 cookie: ' + c.name + '@' + (c.domain || '-'));
+      continue;
+    }
     try {
-      await ses.cookies.set(cookie);
+      await ses.cookies.set(details);
       written++;
-      if (c.name === 'skey' && /(^|\.)huoying\.qq\.com$/i.test(domain) &&
+      const host = (details.domain || new URL(details.url).hostname).replace(/^\./, '').toLowerCase();
+      if (c.name === 'skey' && /(^|\.)huoying\.qq\.com$/i.test(host) &&
         (!cred.skey || c.value === cred.skey)) hasSkeyOnHuoying = true;
-      if (c.name === 'uin' && /(^|\.)huoying\.qq\.com$/i.test(domain)) {
+      if (c.name === 'uin' && /(^|\.)huoying\.qq\.com$/i.test(host)) {
         hasUin = !expectedUin || normalizeUinValue(c.value) === expectedUin;
       }
-      if (c.name === 'pt2gguin' && /(^|\.)ptlogin2\.qq\.com$/i.test(domain)) hasPt2gguin = true;
+      if (c.name === 'pt2gguin' && /(^|\.)ptlogin2\.qq\.com$/i.test(host)) hasPt2gguin = true;
     } catch (e) { /* ignore */ }
   }
 
   // 兜底：无论 cookie 列表是否完整，都保证游戏域名上有 skey / uin；
   // 再补 pt2gguin（充值页走 xui.ptlogin2.qq.com，缺它会被要求重新登录）。
-  const setCookie = async (url, domain, name, value) => {
-    const cookie = { url: url, name: name, value: value, domain: domain, path: '/', secure: false, httpOnly: false };
-    if (validExpSec) cookie.expirationDate = validExpSec;
+  const setCookie = async (domain, name, value) => {
+    const details = credentialCookies.cookieSetDetails({
+      domain: domain,
+      name: name,
+      value: value,
+      path: '/',
+      secure: false,
+      httpOnly: false,
+      expirationDate: validExpSec
+    }, nowSec, validExpSec);
+    if (!details) return false;
     try {
-      await ses.cookies.set(cookie);
+      await ses.cookies.set(details);
       written++;
       return true;
     } catch (e) {
@@ -1363,13 +1710,13 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
     }
   };
   if (cred.skey && !hasSkeyOnHuoying) {
-    await setCookie('https://game.huoying.qq.com/', '.huoying.qq.com', 'skey', cred.skey);
+    await setCookie('.huoying.qq.com', 'skey', cred.skey);
   }
   if (cred.uin && !hasUin) {
-    await setCookie('https://game.huoying.qq.com/', '.huoying.qq.com', 'uin', 'o0' + String(cred.uin).padStart(10, '0'));
+    await setCookie('.huoying.qq.com', 'uin', 'o0' + String(cred.uin).padStart(10, '0'));
   }
   if (cred.uin && !hasPt2gguin) {
-    await setCookie('https://xui.ptlogin2.qq.com/', '.ptlogin2.qq.com', 'pt2gguin', 'o' + String(cred.uin).padStart(10, '0'));
+    await setCookie('.ptlogin2.qq.com', 'pt2gguin', 'o' + String(cred.uin).padStart(10, '0'));
   }
   // 充值/支付页 SSO：游戏域名的 skey 不一定会带到 .qq.com，
   // 补一份 .qq.com 的登录标记，减少 pay.qq.com 要求重新登录
@@ -1380,12 +1727,12 @@ ipcMain.handle('apply-credential', async (event, partition, cred) => {
       return c ? c.value : '';
     };
     const hasQq = (name) => list.some((x) => x && x.name === name && /(^|\.)qq\.com$/i.test(x.domain || ''));
-    if (!hasQq('pt2gguin')) await setCookie('https://qq.com/', '.qq.com', 'pt2gguin', pick('pt2gguin') || ('o' + padded));
-    if (!hasQq('uin')) await setCookie('https://qq.com/', '.qq.com', 'uin', pick('uin') || ('o0' + padded));
-    if (!hasQq('p_uin')) await setCookie('https://qq.com/', '.qq.com', 'p_uin', pick('p_uin') || ('o' + padded));
-    if (cred.skey && !hasQq('skey')) await setCookie('https://qq.com/', '.qq.com', 'skey', cred.skey);
+    if (!hasQq('pt2gguin')) await setCookie('.qq.com', 'pt2gguin', pick('pt2gguin') || ('o' + padded));
+    if (!hasQq('uin')) await setCookie('.qq.com', 'uin', pick('uin') || ('o0' + padded));
+    if (!hasQq('p_uin')) await setCookie('.qq.com', 'p_uin', pick('p_uin') || ('o' + padded));
+    if (cred.skey && !hasQq('skey')) await setCookie('.qq.com', 'skey', cred.skey);
     const pSkey = pick('p_skey');
-    if (pSkey && !hasQq('p_skey')) await setCookie('https://qq.com/', '.qq.com', 'p_skey', pSkey);
+    if (pSkey && !hasQq('p_skey')) await setCookie('.qq.com', 'p_skey', pSkey);
   }
   log('[credential] 注入 cookie: ' + written + ' 条 → ' + partition);
   return written > 0;
@@ -1412,6 +1759,23 @@ ipcMain.handle('clear-credential', (event, accountId, zoneId) => {
   broadcastAccountsChanged();
   log('[credential] 已清除账号凭证: ' + account.qq + ' 区服=' + key);
   return true;
+});
+
+// 重新登录：清空当前分区的站点数据（cookie / localStorage / IndexedDB / 缓存）。
+// 健康系统的「未检测到最新登录状态」标记可能落在 localStorage 里，只清 cookie 清不干净，
+// 用户会被迫删掉整个数据目录；这里做等价于重建该账号分区的深度重置，但不影响其它账号与配置。
+ipcMain.handle('clear-login-cookies', async (event, partition) => {
+  if (!partition) return false;
+  try {
+    const ses = require('electron').session.fromPartition(partition);
+    await ses.clearStorageData();
+    try { await ses.clearCache(); } catch (e) { /* 缓存清不掉不影响登录态 */ }
+    log('[credential] 已清空分区站点数据（cookie/存储/缓存）→ ' + partition);
+    return true;
+  } catch (e) {
+    log('[credential] 清空分区站点数据失败: ' + e.message, 'WARN');
+    return false;
+  }
 });
 
 ipcMain.on('set-account-zone', (event, accountId, zoneId) => {
@@ -1513,8 +1877,23 @@ function loadConfig() {
   }
   config.renderWidth = normalizeRenderWidth(config.renderWidth);
   config.gameOpacity = normalizeGameOpacity(config.gameOpacity);
+  config.audioVolume = normalizeAudioVolume(config.audioVolume);
   // 界面缩放固定跟随系统 DPI（设置项已移除，不再读取旧的手动倍率）
   config.uiScale = 0;
+  config.boostPower = config.boostPower !== false;
+  for (const k of ['trimBackgroundMemory', 'battlePrefetch']) {
+    config[k] = config[k] !== false;
+  }
+  if (config.fixedTimestep !== false) {
+    config.fixedTimestep = false;
+    needSave = true;
+  }
+  if (!Array.isArray(config.patchDisabled)) config.patchDisabled = [];
+  config.patchDisabled = config.patchDisabled.filter(function (id) { return typeof id === 'string' && id; });
+  config.shortcuts = shortcuts.merge(config.shortcuts);
+  if (!config.launcherPrefs || typeof config.launcherPrefs !== 'object' || Array.isArray(config.launcherPrefs)) {
+    config.launcherPrefs = {};
+  }
   delete config.renderMode;
   delete config.renderRatio;
   delete config.renderSize;
@@ -1527,16 +1906,110 @@ function loadConfig() {
   if (needSave) saveConfig();
 }
 
+function writeConfigAtomic(text) {
+  const tmp = CONFIG_FILE + '.tmp-' + process.pid;
+  try {
+    fs.writeFileSync(tmp, text, 'utf8');
+    try {
+      const fd = fs.openSync(tmp, 'r+');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    } catch (e) { /* fsync 失败不影响内容 */ }
+    fs.renameSync(tmp, CONFIG_FILE);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (e2) { /* ignore */ }
+    // 回退：直接写，保证设置保存不被原子写失败阻断
+    fs.writeFileSync(CONFIG_FILE, text, 'utf8');
+    return false;
+  }
+}
+
 function saveConfig() {
   try {
     config.theme = currentTheme;
     config.lastSpeed = currentSpeedRate;
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf8');
-    log('配置已保存: theme=' + currentTheme + ', lastSpeed=' + currentSpeedRate);
+    const text = JSON.stringify(config, null, 2);
+    const atomic = writeConfigAtomic(text);
+    log('配置已保存: theme=' + currentTheme + ', lastSpeed=' + currentSpeedRate + (atomic ? '' : '（原子写回退）'));
   } catch (e) {
     log('保存配置失败: ' + e.message, 'WARN');
   }
 }
+
+function applySwfPatchConfig() {
+  try {
+    // 产品策略：普通与抓包模式均使用官方 SWF，旧配置/残留清单不能恢复替换
+    assetCache.setPatchEnabled({
+      entry: false,
+      core: false,
+      battle: false
+    });
+    assetCache.setPatchDisabled(config.patchDisabled);
+  } catch (e) { /* ignore */ }
+}
+
+// ========== 异常退出标记 ==========
+// 正常退出会删除；如果下次启动还能读到，说明上次主进程没有走完 before-quit：
+// 可能是 GPU/Flash 导致的白屏后退出、OOM、驱动重置或用户强杀。
+function writeRunState() {
+  try {
+    fs.writeFileSync(RUN_STATE_FILE, JSON.stringify({
+      startedAt: new Date().toISOString(),
+      version: CURRENT_VERSION,
+      forceGpu: config.forceGpu !== false,
+      softwareRender: config.softwareRender === true,
+      speed: Number(currentSpeedRate) || 1
+    }, null, 2), 'utf8');
+  } catch (e) {
+    log('写入运行状态失败: ' + e.message, 'WARN');
+  }
+}
+
+function readRunState() {
+  try {
+    if (!fs.existsSync(RUN_STATE_FILE)) return null;
+    return JSON.parse(fs.readFileSync(RUN_STATE_FILE, 'utf8'));
+  } catch (e) {
+    clearRunState();
+    return null;
+  }
+}
+
+function clearRunState() {
+  try { if (fs.existsSync(RUN_STATE_FILE)) fs.unlinkSync(RUN_STATE_FILE); } catch (e) { /* ignore */ }
+}
+
+function formatLocalTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso || '');
+  const p = (n) => (n < 10 ? '0' + n : '' + n);
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+    ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+// 开过游戏后打标：只有进过游戏，才把残留的 run-state 视作异常退出
+function markRunStateGame() {
+  try {
+    const prev = readRunState();
+    if (!prev) return;
+    prev.gameOpened = true;
+    prev.gameOpenedAt = new Date().toISOString();
+    fs.writeFileSync(RUN_STATE_FILE, JSON.stringify(prev, null, 2), 'utf8');
+  } catch (e) { /* ignore */ }
+}
+
+// 说明（2.4.2 起）：这里不再根据残留标记自动关闭「强制启用 GPU」或重置变速。
+// 安装新版本、关机/重启、任务管理器结束进程等都会留下 run-state，
+// 旧逻辑会误判为白屏/闪退并弹窗，还会把 GPU 加速关掉；这些场景用户无法区分，也不该被打扰。
+// 现在只清理标记，真正的显卡进程崩溃由 child-process-gone 单独处理。
+function checkAbnormalExit() {
+  const prev = readRunState();
+  if (!prev) return null;
+  clearRunState();
+  log('[run-state] 已清理上次运行标记（不弹窗、不修改设置）', 'INFO');
+  return null;
+}
+
 
 // ========== 卡死治理 / 诊断 ==========
 
@@ -1565,8 +2038,19 @@ function collectPerf() {
 function perfSummary() {
   const p = collectPerf();
   const render = SOFTWARE_RENDER ? 'software' : (EARLY_CONFIG.forceGpu !== false ? 'gpu-forced' : 'gpu-auto');
+  const osTotal = Math.round(os.totalmem() / 1024 / 1024);
+  const osFree = Math.round(os.freemem() / 1024 / 1024);
+  let gpu = '';
+  try {
+    const gs = app.getGPUFeatureStatus();
+    gpu = ' gpu=' + String(gs.gpu_compositing || '?') + '/' +
+      String(gs['2d_canvas'] || '?') + '/' + String(gs.rasterization || '?');
+  } catch (e) { /* ignore */ }
   return 'procs=' + p.count + ' rss=' + p.rss + 'MB ' + JSON.stringify(p.types) +
     ' render=' + render +
+    ' speed=' + currentSpeedRate + 'x' +
+    ' osmem=' + osFree + '/' + osTotal + 'MB' + gpu +
+    ' uptime=' + Math.round(process.uptime()) + 's' +
     ' flash=' + (FLASH_VERSION || '?') +
     ' gameWindows=' + gameWindows.length +
     ' launcher=' + ((launcherWindow && !launcherWindow.isDestroyed()) ? 1 : 0) +
@@ -1576,12 +2060,15 @@ function perfSummary() {
 // 卡死/恢复/崩溃事件：写入调试控制台（由控制台决定是否落盘）；
 // level 有值时同时写 launcher.log。
 function logPerfEvent(tag, detail, level) {
-  try { debugConsole.write('perf', level || 'INFO', '[' + tag + '] ' + detail); } catch (e) { /* ignore */ }
+  try { debugCenter.write('perf', level || 'INFO', '[' + tag + '] ' + detail); } catch (e) { /* ignore */ }
   if (level) log('[' + tag + '] ' + detail, level);
 }
 
 let freezePromptOpen = false;   // 同一时间只弹一个「无响应」框
 let freezePromptMuted = false;  // 用户选了「本次不再提示」
+let gpuRecoveryPromptOpen = false;
+let lastMemoryWarnAt = 0;
+let memoryWarnedThisSession = false;
 
 // 无响应看门狗：渲染层卡住时主进程仍然可用，可以弹框并提供重载
 function attachFreezeWatch(wc, label) {
@@ -1631,7 +2118,11 @@ function attachCrashRecovery(wc, label) {
   wc.on('render-process-gone', (event, details) => {
     const reason = (details && details.reason) || 'unknown';
     const exitCode = details && details.exitCode;
-    logPerfEvent('CRASH', label + ' renderer gone reason=' + reason + ' exitCode=' + exitCode, 'ERROR');
+    let url = '';
+    try { url = wc.getURL() || ''; } catch (e) { /* ignore */ }
+    logPerfEvent('CRASH', label + ' renderer gone reason=' + reason + ' exitCode=' + exitCode +
+      ' url=' + url + ' speed=' + currentSpeedRate + 'x ' + perfSummary(), 'ERROR');
+    resetSpeedAfterCrash('renderer-gone');
 
     if (reason !== 'crashed' && reason !== 'oom') return;
     const now = Date.now();
@@ -1640,8 +2131,13 @@ function attachCrashRecovery(wc, label) {
         type: 'error',
         title: '游戏页面反复崩溃',
         message: '游戏页面连续崩溃，已停止自动恢复。',
-        detail: '请关闭其他多开窗口 / 标签页后重试；若仍崩溃，可在「设置 → 性能」里开启「兼容模式」。',
-        buttons: ['知道了']
+        detail: '请关闭其他多开窗口 / 标签页后重试；若仍崩溃，建议用兼容模式重启。',
+        buttons: ['知道了', '重启到兼容模式'],
+        defaultId: 1,
+        cancelId: 0,
+        noLink: true
+      }).then((r) => {
+        if (r.response === 1) restartToSafeMode('renderer-crash');
       }).catch(() => {});
       return;
     }
@@ -1659,27 +2155,27 @@ function attachWindowWatch(wc, label) {
 // ---------- 游戏窗口快捷键 ----------
 // 返回动作名（未命中返回空字符串）。在 before-input-event 里拦截，
 // 所以焦点在游戏画面（Flash）里时也能生效。
+// Esc / F5 是固定兜底；其余动作查 config.shortcuts（默认值见 src/core/shortcuts.js）。
 function matchShortcut(input) {
   if (!input || input.type !== 'keyDown') return '';
   const key = String(input.key || '');
-  const k = key.toLowerCase();
-  const ctrl = !!input.control;
-  const alt = !!input.alt;
-  const shift = !!input.shift;
 
   if (key === 'Escape') return 'escape';
   // F11 由 web-contents-created 里的全局监听统一处理，这里不要再返回，否则会切两次
   if (key === 'F5') return 'refresh';
-  if (ctrl && !alt && k === 'r') return 'refresh';
-  if (ctrl && !alt && !shift && k === 't') return 'new-tab';
-  if (ctrl && !alt && !shift && k === 'w') return 'close-tab';
-  if (ctrl && alt && k === 'w') return 'close-window';
-  if (ctrl && key === 'Tab') return shift ? 'prev-tab' : 'next-tab';
-  if (alt && !ctrl && /^[1-9]$/.test(key)) return 'switch-tab:' + key;
-  if (alt && !ctrl && k === 'l') return 'toggle-tabs';
-  if (alt && !ctrl && k === 'a') return 'toggle-accounts';
-  if (alt && !ctrl && k === 'm') return 'mute';
-  if (alt && !ctrl && k === 's') return 'more';
+
+  const action = shortcuts.match(input, config.shortcuts);
+  if (action) return action;
+
+  // 纯网页启动器：Alt+←/→ 后退/前进；火影页对未知动作不处理
+  if (input.alt && !input.control && key === 'ArrowLeft') return 'back';
+  if (input.alt && !input.control && key === 'ArrowRight') return 'forward';
+
+  // Alt+1..9 切标签固定保留，不进入自定义列表
+  if (input.alt && !input.control && /^[1-9]$/.test(key)) return 'switch-tab:' + key;
+
+  // 保留旧习惯：Ctrl+R 刷新
+  if (input.control && !input.alt && String(input.key || '').toLowerCase() === 'r') return 'refresh';
   return '';
 }
 
@@ -1766,18 +2262,38 @@ app.on('child-process-gone', (event, details) => {
   // reason=killed 通常是我们主动清理 Flash 插件，不应打成崩溃吓人
   const tag = reason === 'killed' ? 'EXIT' : 'CRASH';
 
-  logPerfEvent(tag, type + ' 进程退出 reason=' + reason + ' exitCode=' + exitCode,
+  logPerfEvent(tag, type + ' 进程退出 reason=' + reason + ' exitCode=' + exitCode +
+    ' speed=' + currentSpeedRate + 'x ' + perfSummary(),
     isGpu && reason !== 'killed' ? 'ERROR' : undefined);
 
   if (!isGpu) return;
+  if (isQuitting || shutdownInProgress) return;
   if (reason === 'crashed' || reason === 'oom') {
     try {
       config.forceGpu = false;
       config.gpuCrashAt = new Date().toISOString();
+      config.gpuCrashReason = 'gpu-process-gone';
       saveConfig();
       log('[crash] 已自动关闭「强制启用 GPU」，下次启动生效', 'ERROR');
     } catch (e) {
       log('[crash] 写入 GPU 降级配置失败: ' + e.message, 'WARN');
+    }
+    resetSpeedAfterCrash('gpu-crash');
+    if (!gpuRecoveryPromptOpen) {
+      gpuRecoveryPromptOpen = true;
+      dialog.showMessageBox({
+        type: 'warning',
+        title: '显卡进程崩溃',
+        message: '显卡进程已崩溃，游戏可能白屏。',
+        detail: '已自动关闭「强制启用 GPU」，并先把变速降回 1x。\n可以稍后重启，或立即用兼容模式（软件渲染）重启。',
+        buttons: ['稍后重启', '立即重启到兼容模式'],
+        defaultId: 1,
+        cancelId: 0,
+        noLink: true
+      }).then((r) => {
+        gpuRecoveryPromptOpen = false;
+        if (r.response === 1) restartToSafeMode('gpu-crash');
+      }).catch(() => { gpuRecoveryPromptOpen = false; });
     }
   }
 });
@@ -1838,6 +2354,24 @@ function getThemeColors() {
     isDark: isLightHex(t.text),
     hover: t.hover,
     gradient: t.bg
+  };
+}
+
+function getUiTheme() {
+  const T = THEMES[currentTheme] || THEMES.mint;
+  return {
+    name: T.name,
+    bg: T.bg,
+    winBg: T.winBg,
+    panel: T.panel,
+    border: T.panelBorder,
+    text: T.text,
+    sub: T.sub,
+    accent: T.accent,
+    accent2: T.accent2,
+    accentText: T.accentText,
+    hover: T.hover,
+    shadow: T.shadow
   };
 }
 
@@ -1923,6 +2457,77 @@ function getResourcePath(...segments) {
   return path.join(__dirname, 'resources', ...segments);
 }
 
+// ---------- 奥义视频外置 ----------
+function aoyiLog(message, level) {
+  const lv = level || 'INFO';
+  try { debugCenter.write('main', lv, message); } catch (e) { /* ignore */ }
+  try {
+    fs.appendFileSync(LOG_FILE, '[' + new Date().toISOString() + '] [AOYI] ' + message + '\n', 'utf8');
+  } catch (e) { /* ignore */ }
+}
+
+function initAoyiStore() {
+  let mapping = { hyolToAsset: {}, assets: [] };
+  try {
+    mapping = require('./src/core/aoyi-mapping.json');
+  } catch (e) {
+    aoyiLog('内置映射读取失败: ' + e.message, 'WARN');
+  }
+  aoyiStore.init({ rootDir: AOYI_ROOT, mapping: mapping, log: aoyiLog });
+  aoyiLog('外部视频库: ' + AOYI_VIDEO_DIR);
+}
+
+function openAoyiManagerWindow() {
+  if (aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()) {
+    try {
+      aoyiManagerWindow.webContents.send('aoyi-theme', getUiTheme());
+      aoyiManagerWindow.show();
+      aoyiManagerWindow.focus();
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+  const parent = launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined;
+  const theme = getUiTheme();
+  aoyiManagerWindow = new BrowserWindow({
+    width: 560,
+    height: 440,
+    resizable: false,
+    frame: false,
+    minimizable: true,
+    maximizable: false,
+    show: false,
+    title: '隐藏设置',
+    autoHideMenuBar: true,
+    parent: parent,
+    backgroundColor: theme.winBg,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false,
+      webSecurity: false,
+      enableRemoteModule: true
+    }
+  });
+  try { aoyiManagerWindow.setMenu(null); } catch (e) { /* ignore */ }
+  aoyiManagerWindow.loadFile(path.join(__dirname, 'src', 'ui', 'aoyi-manager.html'));
+  aoyiManagerWindow.webContents.on('did-finish-load', function () {
+    try { aoyiManagerWindow.webContents.send('aoyi-theme', getUiTheme()); } catch (e) { /* ignore */ }
+  });
+  aoyiManagerWindow.once('ready-to-show', function () {
+    try { aoyiManagerWindow.show(); aoyiManagerWindow.focus(); } catch (e) { /* ignore */ }
+  });
+  aoyiManagerWindow.on('closed', function () { aoyiManagerWindow = null; });
+  aoyiLog('已打开隐藏设置');
+}
+
+ipcMain.on('aoyi-window-minimize', function () {
+  if (aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()) aoyiManagerWindow.minimize();
+});
+
+ipcMain.on('aoyi-window-close', function () {
+  if (aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()) aoyiManagerWindow.close();
+});
+
 function getFlashPath() {
   const arch = process.arch === 'x64' ? '64' : '32';
   const sysDir = process.arch === 'x64' ? 'System32' : 'SysWOW64';
@@ -1984,7 +2589,7 @@ function flushLogBuffer() {
 }
 
 function log(message, level = 'INFO') {
-  try { debugConsole.write('main', level, message); } catch (e) { /* ignore */ }
+  try { debugCenter.write('main', level, message); } catch (e) { /* ignore */ }
   if (level !== 'ERROR' && level !== 'WARN') return;
 
   const timestamp = new Date().toISOString();
@@ -1996,6 +2601,20 @@ function log(message, level = 'INFO') {
     flushLogBuffer();
   }
 }
+
+// 主进程异常不能“无声消失”：写入调试控制台和 launcher.log，保留现场。
+process.on('uncaughtException', (err) => {
+  const msg = 'uncaughtException: ' + ((err && err.stack) || err);
+  try { debugCenter.write('app', 'ERROR', msg); } catch (e) { /* ignore */ }
+  try { log(msg, 'ERROR'); } catch (e) { /* ignore */ }
+});
+
+process.on('unhandledRejection', (reason) => {
+  const msg = 'unhandledRejection: ' + ((reason && reason.stack) || reason);
+  try { debugCenter.write('app', 'ERROR', msg); } catch (e) { /* ignore */ }
+  try { log(msg, 'ERROR'); } catch (e) { /* ignore */ }
+});
+
 
 // ========== 自动清理功能 ==========
 
@@ -2209,11 +2828,15 @@ function cleanupElectronCache() {
 // 已保存账号的 QQ 集合（用于保护对应分区，避免清理把登录态删掉）
 function savedAccountQqSet() {
   const set = new Set();
-  (accounts || []).forEach((a) => {
+  (Array.isArray(accounts) ? accounts : []).forEach((a) => {
     const qq = String((a && a.qq) || '').replace(/\D/g, '');
-    if (qq) set.add(qq);
+    if (/^\d{5,12}$/.test(qq)) set.add(qq);
   });
   return set;
+}
+
+function getAccountProtection() {
+  return { trusted: accountsTrusted && Array.isArray(accounts), savedQqs: Array.from(savedAccountQqSet()) };
 }
 
 // 从分区目录名里取归属 QQ（Electron 把 persist:qq-123456 落盘为 qq-123456）
@@ -2233,7 +2856,10 @@ function cleanupUnusedSessions() {
   if (!fs.existsSync(partitionsDir)) return;
 
   try {
-    const savedQq = savedAccountQqSet();
+    if (!getAccountProtection().trusted) {
+      log('账号集合不可信，跳过 Session 分区清理', 'WARN');
+      return;
+    }
     const entries = fs.readdirSync(partitionsDir);
     let cleanedCount = 0;
 
@@ -2245,9 +2871,12 @@ function cleanupUnusedSessions() {
       if (!stat.isDirectory()) continue;
 
       const owner = partitionOwnerQq(entry);
-      if (owner && savedQq.has(owner)) continue;
+      const protection = getAccountProtection();
+      if (!protection.trusted || (owner && protection.savedQqs.includes(owner))) continue;
 
       if (isExpired(partitionPath, CLEANUP_CONFIG.partitionRetainDays)) {
+        const latest = getAccountProtection();
+        if (!latest.trusted || (owner && latest.savedQqs.includes(owner))) continue;
         safeRemoveDir(partitionPath);
         cleanedCount++;
       }
@@ -2497,6 +3126,49 @@ function setSpeedRate(rate) {
   log(`变速率已设置为: ${rate}x`);
 }
 
+// 崩溃后先把倍率降回 1x：原生 hook 是高风险项，别让下一次 reload 继续带着它。
+function resetSpeedAfterCrash(reason) {
+  try {
+    if (Math.abs(Number(currentSpeedRate) - 1) < 1e-6) return;
+    currentSpeedRate = 1;
+    config.lastSpeed = 1;
+    saveConfig();
+    try { updateNativeRate(1); } catch (e) { /* ignore */ }
+    gameWindows.forEach((gw) => {
+      if (!gw || !gw.win || gw.win.isDestroyed()) return;
+      try { gw.win.webContents.send('speed-update', 1); } catch (e) { /* ignore */ }
+    });
+    logPerfEvent('RECOVER', '崩溃后已自动降回 1x（' + reason + '）', 'WARN');
+  } catch (e) {
+    log('崩溃后降速失败: ' + e.message, 'WARN');
+  }
+}
+
+// 兼容模式：关闭强制 GPU、软件渲染、1x，然后重启启动器。
+function restartToSafeMode(reason) {
+  if (isQuitting) return;
+  try {
+    config.forceGpu = false;
+    config.softwareRender = true;
+    config.lastSpeed = 1;
+    currentSpeedRate = 1;
+    config.lastSafeModeAt = new Date().toISOString();
+    config.lastSafeModeReason = reason || 'manual';
+    delete config.gpuCrashAt;
+    saveConfig();
+    logPerfEvent('RECOVER', '准备以兼容模式重启（' + (reason || 'manual') + '）', 'WARN');
+    // 防重入且放行窗口 close；安排重启失败时撤销退出意图，不停止服务。
+    isQuitting = true;
+    try { app.relaunch(); } catch (e) { isQuitting = false; throw e; }
+    // before-quit 同步 flush 账号并统一收尾，不能用延迟或 app.exit 代替。
+    app.quit();
+  } catch (e) {
+    log('兼容模式重启失败: ' + e.message, 'ERROR');
+    try { dialog.showErrorBox('兼容模式重启失败', '未能完成兼容模式重启，请稍后手动重启。\n' + e.message); } catch (e2) { /* ignore */ }
+  }
+}
+
+
 // 变速档位：只保留 UI 提供的 6 档（旧的 20x 归到 10x）
 const SPEED_STEPS = [0.5, 1, 2, 4, 6, 10];
 function normalizeSpeedChoice(v) {
@@ -2645,6 +3317,7 @@ app.on('certificate-error', (event, wc, url, error, certificate, callback) => {
   if (host && !certRejectedHosts.has(host)) {
     certRejectedHosts.add(host);
     log('[cert] 拒绝 ' + host + ' (' + error + ')', 'WARN');
+    try { debugCenter.write('cert', 'WARN', '拒绝 ' + host + ' (' + error + ')'); } catch (e) { /* ignore */ }
   }
   callback(false);
 });
@@ -2662,11 +3335,13 @@ if (SOFTWARE_RENDER) {
   app.commandLine.appendSwitch('disable-gpu');
   app.commandLine.appendSwitch('disable-gpu-compositing');
 } else if (EARLY_CONFIG.forceGpu !== false) {
-  // GPU 加速开关（与 GameLauncher 对齐）：双显卡机器优先独显，并显式打开光栅化/合成/视频硬解。
+  // GPU 加速开关：双显卡机器优先独显，并显式打开光栅化/合成/视频硬解。
   // 关掉「强制启用 GPU」时这一组整体不生效，保留给驱动有问题的机器作退路。
   app.commandLine.appendSwitch('ignore-gpu-blacklist');
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  app.commandLine.appendSwitch('use-angle', 'd3d11');
   app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
   app.commandLine.appendSwitch('enable-accelerated-video');
   app.commandLine.appendSwitch('enable-gpu-compositing');
   // 避免 Flash 的 3D 内容回退到软件渲染
@@ -2904,23 +3579,10 @@ function createLauncherWindow() {
     max-height:76vh;
     overflow-y:auto;
     padding-right:4px;
-    scrollbar-width:thin;
+    scrollbar-width:none;
   }
-  /* 细窄、圆角、半透明的滚动条（默认的系统滚动条太丑） */
-  .sheet-body::-webkit-scrollbar { width:8px; height:8px; }
-  .sheet-body::-webkit-scrollbar-track { background:transparent; }
-  .sheet-body::-webkit-scrollbar-thumb {
-    background:rgba(128,128,128,.30);
-    border:2px solid transparent;
-    background-clip:padding-box;
-    border-radius:8px;
-  }
-  .sheet-body::-webkit-scrollbar-thumb:hover {
-    background:rgba(128,128,128,.55);
-    background-clip:padding-box;
-  }
-  .sheet-body::-webkit-scrollbar-button { display:none; width:0; height:0; }
-  .sheet-body::-webkit-scrollbar-corner { background:transparent; }
+  /* 隐藏滚动条外观，保留滚轮/触控板滚动 */
+  .sheet-body::-webkit-scrollbar { width:0; height:0; }
   .sec-title {
     display:flex; align-items:center; gap:6px;
     font-size:11px; color:var(--sub); margin:14px 2px 7px; font-weight:600;
@@ -3009,10 +3671,23 @@ function createLauncherWindow() {
     border:1px solid var(--accentSoft2);
     transition:background .18s, color .18s, border-color .18s;
   }
-  .info-btn:hover { background:var(--accent); color:var(--accentText); border-color:transparent; }
+  .info-btn:hover { background:var(--accentSoft2); color:var(--text); border-color:var(--accentSoft2); }
   .row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:14px; }
   .row-label { font-size:12.5px; flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
   .row-hint { font-size:10.5px; color:var(--sub); }
+  .chk { width:16px; height:16px; flex:0 0 auto; accent-color:var(--accent); cursor:pointer; }
+  .chk:disabled { opacity:.45; cursor:not-allowed; }
+  .shortcut-details { margin-top:8px; }
+  .shortcut-details summary {
+    list-style:none; cursor:pointer; color:var(--accent);
+    font-size:12px; font-weight:600; padding:6px 0; user-select:none;
+  }
+  .shortcut-details summary::-webkit-details-marker { display:none; }
+  .shortcut-details summary::before { content:'\\25B8'; display:inline-block; width:14px; transition:transform .15s; }
+  .shortcut-details[open] summary::before { transform:rotate(90deg); }
+  .shortcut-details .row-hint { display:block; margin:2px 0 2px 14px; }
+  .shortcut-list .row { margin-top:8px; }
+  .shortcut-list .info-btn { min-height:24px; padding:2px 10px; font-size:11px; }
   .switch { position:relative; display:inline-block; width:44px; height:24px; flex:0 0 44px; }
   .switch input { opacity:0; width:0; height:0; }
   .switch .track {
@@ -3101,7 +3776,7 @@ function createLauncherWindow() {
         <span class="gc-online" id="onlineFire"><i class="dot"></i><b>--</b></span>
         <div class="gc-go">&#8250;</div>
       </div>
-      <div class="game-card" onclick="launchGame('https://www.4399.com/', '4399小游戏')">
+      <div class="game-card" onclick="launchGame('https://www.4399.com/', '4399小游戏', '4399')">
         <div class="gc-emoji">&#127918;</div>
         <div class="gc-body">
           <div class="gc-title">4399小游戏</div>
@@ -3113,14 +3788,14 @@ function createLauncherWindow() {
     </div>
 
     <div class="quick">
-      <button class="pill" onclick="joinQQGroup()">&#128172; 加入QQ群</button>
+      <button class="pill" id="btnJoinGroup" onclick="joinQQGroup()">&#128172; 加入QQ群</button>
       <button class="pill" onclick="openSite()">&#127760; 官方网站</button>
     </div>
   </main>
 
   <footer class="bottombar">
     <button class="settings-btn" id="btnSettings">&#9881; 设置</button>
-    <span class="ver">v${CURRENT_VERSION} · <span class="about-link" id="aboutLink">关于</span></span>
+    <span class="ver">v${CURRENT_VERSION}</span>
   </footer>
 
   <div class="sheet-top-catch" id="sheetTopCatch"></div>
@@ -3185,6 +3860,30 @@ function createLauncherWindow() {
           </label>
         </div>
         <div class="row">
+          <span class="row-label">高性能电源计划</span>
+          <button class="info-btn" onclick="openHelp('power')" title="高性能电源计划说明">说明</button>
+          <label class="switch">
+            <input type="checkbox" id="powerChk" onchange="toggleBoostPower(this.checked)">
+            <span class="track"></span>
+          </label>
+        </div>
+        <div class="row">
+          <span class="row-label">资源本地缓存</span>
+          <button class="info-btn" onclick="openHelp('cache')" title="资源本地缓存说明">说明</button>
+          <label class="switch">
+            <input type="checkbox" id="cacheChk" onchange="toggleAssetCache(this.checked)">
+            <span class="track"></span>
+          </label>
+        </div>
+        <div class="row">
+          <span class="row-label">后台内存裁剪</span>
+          <button class="info-btn" onclick="openHelp('trimMemory')" title="后台内存裁剪说明">说明</button>
+          <label class="switch">
+            <input type="checkbox" id="trimChk" onchange="toggleTrimMemory(this.checked)">
+            <span class="track"></span>
+          </label>
+        </div>
+        <div class="row">
           <span class="row-label">兼容模式</span>
           <button class="info-btn" onclick="openHelp('software')" title="兼容模式说明">说明</button>
           <label class="switch">
@@ -3204,6 +3903,8 @@ function createLauncherWindow() {
             <option value="quiz">题库抓包（忍者检测）</option>
             <option value="miao">题库抓包（喵问答）</option>
             <option value="shop">商城特惠</option>
+            <option value="caiqi">彩旗献礼</option>
+            <option value="battlefield">战场的召唤</option>
           </select>
           <button class="info-btn" onclick="openHelp('capture')" title="抓包模式说明">说明</button>
         </div>
@@ -3211,6 +3912,38 @@ function createLauncherWindow() {
           <span class="row-label">抓包缓存<span class="row-hint" id="capInfo">统计中…</span></span>
           <button class="info-btn" onclick="clearCaptures()" title="删除已抓取的 netlog 文件">清理</button>
         </div>
+      </div>
+
+      <div class="sec-title" id="secMaintenance">清理与维护</div>
+      <div class="sheet-group">
+        <div class="row" style="margin-top:0">
+          <span class="row-label">磁盘占用<span class="row-hint" id="maintSummary">点击「扫描」查看各项占用</span></span>
+          <button class="info-btn" onclick="openHelp('maintenance')" title="清理与维护说明">说明</button>
+          <button class="info-btn" onclick="scanMaintenance()" id="maintScanBtn">扫描</button>
+        </div>
+        <div id="maintList"></div>
+        <div class="row" id="maintActions" style="display:none">
+          <span class="row-label">可释放<span class="row-hint" id="maintFree">0 B</span></span>
+          <button class="info-btn" onclick="revealUserData()" title="打开数据目录">打开目录</button>
+          <button class="info-btn" onclick="runMaintenance()" id="maintRunBtn">清理选中</button>
+        </div>
+      </div>
+
+      <div class="sec-title" id="secShortcuts">快捷键</div>
+      <div class="sheet-group">
+        <div class="row" style="margin-top:0">
+          <span class="row-label">游戏窗口快捷键</span>
+          <button class="info-btn" onclick="openHelp('shortcuts')" title="快捷键说明">说明</button>
+        </div>
+        <details class="shortcut-details" id="shortcutDetails">
+          <summary>自定义按键（10 项）</summary>
+          <div class="row-hint" id="shortcutHint">点击按键后按下新组合；Esc 取消</div>
+          <div id="shortcutList" class="shortcut-list"></div>
+          <div class="row">
+            <span class="row-label">恢复全部默认键位</span>
+            <button class="info-btn" onclick="resetShortcuts()">恢复默认</button>
+          </div>
+        </details>
       </div>
     </div>
   </section>
@@ -3226,15 +3959,65 @@ function createLauncherWindow() {
 
   <script>
     const { ipcRenderer, shell } = require('electron');
+
+    // 隐藏入口：启动器空白处输入触发词，打开隐藏设置（触发词不写明文）
+    const hiddenWord = String.fromCharCode(107, 105, 114, 105, 116, 111);
+    let hiddenBuf = '';
+    let hiddenTimer = null;
+    window.addEventListener('keydown', function (e) {
+      const el = document.activeElement;
+      const tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable)) {
+        hiddenBuf = '';
+        return;
+      }
+      if (e.ctrlKey || e.altKey || e.metaKey) { hiddenBuf = ''; return; }
+      if (e.key && e.key.length === 1) {
+        hiddenBuf = (hiddenBuf + e.key.toLowerCase()).slice(-8);
+        if (hiddenBuf.slice(-hiddenWord.length) === hiddenWord) {
+          hiddenBuf = '';
+          ipcRenderer.send('open-hidden-settings');
+        }
+      }
+      clearTimeout(hiddenTimer);
+      hiddenTimer = setTimeout(function () { hiddenBuf = ''; }, 3000);
+    });
     const THEMES = ${JSON.stringify(THEMES)};
     let curTheme = '${currentTheme}';
 
-    function launchGame(url, name) { ipcRenderer.send('launch-game', { url: url, name: name }); }
-    function joinQQGroup() { shell.openExternal('https://qm.qq.com/q/kHOKaFZRqo'); }
+    function launchGame(url, name, launcherId) { ipcRenderer.send('launch-game', { url: url, name: name, launcherId: launcherId }); }
+    function joinQQGroup() {
+      const btn = document.getElementById('btnJoinGroup');
+      if (btn && btn.dataset.busy === '1') return;
+      const label = btn ? btn.textContent : '';
+      if (btn) {
+        btn.dataset.busy = '1';
+        btn.disabled = true;
+        btn.textContent = '正在查找可加入的群…';
+      }
+      const restore = function (text) {
+        if (!btn) return;
+        btn.disabled = false;
+        delete btn.dataset.busy;
+        btn.textContent = text || label;
+      };
+      ipcRenderer.invoke('join-qq-group').then(function (r) {
+        if (r && r.busy) return restore(label);
+        if (r && r.url) shell.openExternal(r.url);
+        if (r && r.full) return restore('群都满了，稍后再试');
+        restore(label);
+      }).catch(function () {
+        shell.openExternal('https://qm.qq.com/q/kHOKaFZRqo');
+        restore(label);
+      });
+    }
     function openSite() { shell.openExternal('http://49.235.142.253/'); }
     function changeFlash(choice) { ipcRenderer.send('set-flash-choice', choice); }
     function changeCaptureMode(mode) { ipcRenderer.send('set-capture-mode', mode); }
     function toggleForceGpu(on) { ipcRenderer.send('set-force-gpu', on); }
+    function toggleBoostPower(on) { ipcRenderer.send('set-boost-power', on); }
+    function toggleAssetCache(on) { ipcRenderer.send('set-asset-cache', on); }
+    function toggleTrimMemory(on) { ipcRenderer.send('set-trim-memory', on); }
     function changeGameEntry(v) { ipcRenderer.send('set-game-entry', v); }
     function changeFlashQuality(v) { ipcRenderer.send('set-flash-quality', v); }
     function changeRenderMode(v) { ipcRenderer.send('set-render-config', v); }
@@ -3242,6 +4025,246 @@ function createLauncherWindow() {
     function toggleSoftwareRender(on) { ipcRenderer.send('set-software-render', on); }
     function refreshStorageInfo() { ipcRenderer.send('get-storage-info'); }
     function clearCaptures() { ipcRenderer.send('clear-captures'); }
+
+    function escapeHtml(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    var maintItems = [];
+    var maintViews = [];
+
+    // 把同类未使用的会话分区合并成一条，并隐藏空项，避免列表被几十行碎片撑长
+    function buildMaintViews(list) {
+      var views = [];
+      var group = null;
+      var emptyCount = 0;
+      (list || []).forEach(function (item) {
+        if (!item) return;
+        var isPartition = String(item.id || '').indexOf('partition:') === 0;
+        if (isPartition && !item.locked) {
+          if (!group) {
+            group = { kind: 'group', label: '未使用会话分区', desc: '开过但没登录的窗口留下的，可整组清理',
+              bytes: 0, count: 0, ids: [], locked: false, confirm: false };
+            views.push(group);
+          }
+          group.bytes += item.bytes || 0;
+          group.count += item.count || 0;
+          group.ids.push(item.id);
+          return;
+        }
+        if (!item.locked && !(item.bytes > 0) && !(item.count > 0)) { emptyCount++; return; }
+        views.push({ kind: 'item', label: item.label, desc: item.desc, bytes: item.bytes || 0,
+          count: item.count || 0, ids: [item.id], locked: !!item.locked, confirm: !!item.confirm });
+      });
+      if (group) group.label = '未使用会话分区（' + group.ids.length + ' 个）';
+      return { views: views, emptyCount: emptyCount };
+    }
+
+    function renderMaintenance(list) {
+      maintItems = list || [];
+      var built = buildMaintViews(maintItems);
+      maintViews = built.views;
+      var box = document.getElementById('maintList');
+      var actions = document.getElementById('maintActions');
+      if (!box) return;
+      if (!maintViews.length) {
+        box.innerHTML = '<div class="row"><span class="row-label">没有可清理的项目</span></div>';
+        if (actions) actions.style.display = 'none';
+        return;
+      }
+      var html = maintViews.map(function (view, idx) {
+        var checked = !view.locked && !view.confirm && view.bytes > 0;
+        var meta = fmtBytes(view.bytes) + (view.count ? ' · ' + view.count + ' 个文件' : '');
+        var lock = view.locked ? ' <span class="row-hint">已锁定：账号登录态，保留</span>' : '';
+        return '<div class="row">' +
+          '<span class="row-label">' + escapeHtml(view.label) + lock +
+          '<span class="row-hint">' + escapeHtml(view.desc || '') + '</span>' +
+          '<span class="row-hint">' + meta + '</span></span>' +
+          '<input type="checkbox" class="chk" data-idx="' + idx + '"' +
+          (checked ? ' checked' : '') + (view.locked || !(view.bytes > 0) ? ' disabled' : '') +
+          ' onchange="updateMaintSummary()">' +
+          '</div>';
+      }).join('');
+      if (built.emptyCount) {
+        html += '<div class="row"><span class="row-label">' +
+          '<span class="row-hint">另有 ' + built.emptyCount + ' 项为空，无需清理</span></span></div>';
+      }
+      box.innerHTML = html;
+      if (actions) actions.style.display = '';
+      updateMaintSummary();
+    }
+
+    function updateMaintSummary() {
+      var total = 0;
+      var boxes = document.querySelectorAll('#maintList .chk');
+      for (var i = 0; i < boxes.length; i++) {
+        if (!boxes[i].checked) continue;
+        var view = maintViews[Number(boxes[i].dataset.idx)];
+        if (view) total += view.bytes || 0;
+      }
+      var free = document.getElementById('maintFree');
+      if (free) free.textContent = fmtBytes(total);
+    }
+
+    function scanMaintenance(keepSummary) {
+      var btn = document.getElementById('maintScanBtn');
+      var summary = document.getElementById('maintSummary');
+      if (btn) { btn.disabled = true; btn.textContent = '扫描中…'; }
+      if (!keepSummary && summary) summary.textContent = '扫描中…';
+      ipcRenderer.invoke('maintenance-scan').then(function (list) {
+        renderMaintenance(list);
+        if (!keepSummary && summary) {
+          var total = (list || []).reduce(function (s, x) { return s + (x.bytes || 0); }, 0);
+          summary.textContent = '共 ' + fmtBytes(total) + '，勾选后清理';
+        }
+      }).catch(function () {
+        if (summary) summary.textContent = '扫描失败';
+      }).finally(function () {
+        if (btn) { btn.disabled = false; btn.textContent = '扫描'; }
+      });
+    }
+
+    function runMaintenance() {
+      var ids = [];
+      var boxes = document.querySelectorAll('#maintList .chk');
+      for (var i = 0; i < boxes.length; i++) {
+        if (!boxes[i].checked) continue;
+        var view = maintViews[Number(boxes[i].dataset.idx)];
+        if (view && !view.locked) ids = ids.concat(view.ids || []);
+      }
+      if (!ids.length) return;
+      if (!window.confirm('确认清理选中的 ' + ids.length + ' 项？此操作不可撤销。')) return;
+      var btn = document.getElementById('maintRunBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '清理中…'; }
+      ipcRenderer.invoke('maintenance-run', ids).then(function (res) {
+        var failed = ((res && res.results) || []).filter(function (r) { return !r.ok; }).length;
+        scanMaintenance(true);
+        var summary = document.getElementById('maintSummary');
+        if (summary) {
+          summary.textContent = '已释放 ' + fmtBytes((res && res.freed) || 0) +
+            (failed ? '，' + failed + ' 项失败（可能被占用）' : '');
+        }
+      }).catch(function () {
+        var summary = document.getElementById('maintSummary');
+        if (summary) summary.textContent = '清理失败';
+      }).finally(function () {
+        if (btn) { btn.disabled = false; btn.textContent = '清理选中'; }
+      });
+    }
+
+    function revealUserData() { ipcRenderer.invoke('maintenance-reveal'); }
+
+    var shortcutList = [];
+    var shortcutCaptureId = '';
+    var shortcutKeyHandler = null;
+    var SC_HINT = '点击按键后按下新组合；Esc 取消';
+
+    function renderShortcuts(list) {
+      if (!list) {
+        ipcRenderer.invoke('get-shortcuts').then(function (data) {
+          renderShortcuts(data || []);
+        }).catch(function () { /* ignore */ });
+        return;
+      }
+      shortcutList = list;
+      var box = document.getElementById('shortcutList');
+      if (!box) return;
+      box.innerHTML = (shortcutList || []).map(function (item) {
+        return '<div class="row">' +
+          '<span class="row-label">' + escapeHtml(item.label) + '</span>' +
+          '<button class="info-btn" data-sid="' + escapeHtml(item.id) + '" onclick="captureShortcut(this)">' +
+          escapeHtml(item.chord) + '</button>' +
+          '</div>';
+      }).join('');
+    }
+
+    function setShortcutHint(text) {
+      var el = document.getElementById('shortcutHint');
+      if (el) el.textContent = text || SC_HINT;
+    }
+
+    function removeShortcutHandler() {
+      if (shortcutKeyHandler) {
+        window.removeEventListener('keydown', shortcutKeyHandler, true);
+        shortcutKeyHandler = null;
+      }
+    }
+
+    function cancelShortcut() {
+      removeShortcutHandler();
+      shortcutCaptureId = '';
+      setShortcutHint(SC_HINT);
+      renderShortcuts(shortcutList);
+    }
+
+    function shortcutKeyName(e) {
+      var key = e.key || '';
+      if (!key) return '';
+      if (key === ' ' || key === 'Spacebar') return 'Space';
+      if (key === 'Esc') return 'Esc';
+      if (key.length === 1) return key.toUpperCase();
+      return key;
+    }
+
+    function chordFromEvent(e) {
+      var key = shortcutKeyName(e);
+      if (!key) return '';
+      var parts = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      parts.push(key);
+      return parts.join('+');
+    }
+
+    function captureShortcut(btn) {
+      var id = btn && btn.dataset ? btn.dataset.sid : '';
+      if (!id) return;
+      if (shortcutCaptureId === id) { cancelShortcut(); return; }
+      cancelShortcut();
+      shortcutCaptureId = id;
+      btn.textContent = '按下新组合…';
+      setShortcutHint('按下新组合…（Esc 取消）');
+      shortcutKeyHandler = function (e) {
+        if (e.key === 'Escape') {
+          e.preventDefault(); e.stopPropagation();
+          cancelShortcut();
+          return;
+        }
+        if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta') {
+          e.preventDefault(); e.stopPropagation();
+          return;
+        }
+        e.preventDefault(); e.stopPropagation();
+        var chord = chordFromEvent(e);
+        if (!chord) return;
+        ipcRenderer.invoke('set-shortcut', shortcutCaptureId, chord).then(function (res) {
+          if (res && res.ok) {
+            removeShortcutHandler();
+            shortcutCaptureId = '';
+            setShortcutHint('已保存：' + chord);
+            renderShortcuts(res.list);
+          } else {
+            setShortcutHint('不可用：' + ((res && res.error) || '未知错误'));
+            var cur = document.querySelector('#shortcutList .info-btn[data-sid="' + shortcutCaptureId + '"]');
+            if (cur) cur.textContent = '按下新组合…';
+          }
+        }).catch(function () {
+          setShortcutHint('保存失败');
+        });
+      };
+      window.addEventListener('keydown', shortcutKeyHandler, true);
+    }
+
+    function resetShortcuts() {
+      cancelShortcut();
+      ipcRenderer.invoke('reset-shortcuts').then(function (list) {
+        setShortcutHint('已恢复默认');
+        renderShortcuts(list || []);
+      }).catch(function () { setShortcutHint('恢复默认失败'); });
+    }
 
     function fmtBytes(n) {
       n = n || 0;
@@ -3336,14 +4359,36 @@ function createLauncherWindow() {
       mask.classList.add('open');
       document.body.classList.add('sheet-open');
       refreshStorageInfo();
+      renderShortcuts();
       syncSelectLabels();
     }
     function closeSheet() {
       sheet.classList.remove('open');
       mask.classList.remove('open');
       document.body.classList.remove('sheet-open');
+      cancelShortcut();
       closeSelectMenus();
     }
+    // 外部请求直接打开设置（如异常退出提示里的「去更改」、游戏窗口「更多」入口）
+    ipcRenderer.on('open-settings', function (e, section) {
+      openSheet();
+      if (!section) return;
+      if (section === 'shortcuts') {
+        var details = document.getElementById('shortcutDetails');
+        if (details) details.open = true;
+      }
+      var labels = { perf: '性能', maintenance: '清理与维护', shortcuts: '快捷键', capture: '抓包' };
+      var label = labels[section] || section;
+      var body = document.querySelector('.sheet-body');
+      if (!body) return;
+      var titles = body.querySelectorAll('.sec-title');
+      for (var i = 0; i < titles.length; i++) {
+        if (titles[i].textContent.trim() === label) {
+          body.scrollTop = Math.max(0, titles[i].offsetTop - body.offsetTop - 8);
+          break;
+        }
+      }
+    });
     // 点设置面板以外的任何位置（包括标题栏）都关闭面板
     document.addEventListener('mousedown', function (e) {
       if (!sheet.classList.contains('open')) return;
@@ -3524,8 +4569,17 @@ function createLauncherWindow() {
           '<p>导出到桌面「火影商城特惠 / 商城特惠_时间」，含：商城特惠.json（活动时间、当日窗口、每件商品的每日限购 / 已购 / 剩余 / 折扣价 / 时间范围）、商城特惠.txt（同内容的可读表格，所有时间都带星期）、images 文件夹（商品图标）。</p>' +
           '<p>时间一律按服务器时间（UTC+8）换算，不受本机时区影响；每日限购每天 05:00 刷新，当日窗口即「当天 05:00 ~ 次日 04:59:59」。</p>' +
           '<p>物品图标只能来自游戏真实请求，没法按 ID 拼地址；没滚到的卡片会显示为缺失，重新抓一次并把卡片滚全即可。</p>' +
+          '<span class="h">彩旗献礼（导出 JSON + 图片）</span>' +
+          '<p>重启后进入游戏，打开「彩旗献礼 → 纪念商店」，<b>把每个商品卡片都悬停一遍</b>（忍者碎片会请求头像，所有商品都会请求图标），然后关闭游戏窗口、走托盘「退出」。</p>' +
+          '<p>导出到桌面「火影彩旗献礼 / 彩旗献礼_时间」，含：彩旗献礼.json（活动时间、每件商品的价格 / 限购 / 说明 / 掉落 / 忍者技能 / 通灵兽属性）、彩旗献礼.txt（按忍者碎片 / 通灵兽 / 礼包 / 技能书 / 材料 / 勾玉分组）、images 文件夹（商品图标）。</p>' +
+          '<p>忍者碎片对应的忍者会优先用悬停时请求的头像 ID 校正，避免同名形态（如不同版本的「自来也」「波风水门」）配错技能。</p>' +
+          '<span class="h">战场的召唤（导出 JSON + 图片）</span>' +
+          '<p>重启后进入游戏，打开「战场的召唤 → 兑换商店」，浏览两边的「波风之力 / 宇智波之力」商品，然后关闭游戏窗口、走托盘「退出」。</p>' +
+          '<p>导出到桌面「火影战场的召唤 / 战场的召唤_时间」，含：战场的召唤.json（活动结束时间、两阵营商品、价格 / 限购 / 兑换内容 / 说明 / 掉落）、战场的召唤.txt（按阵营分组）、images 文件夹（兑换物品图标）。</p>' +
+          '<p>价格单位是活动贡献材料「波风之力 / 宇智波之力」，不是元宝或点券；材料本身没有物品名与独立图标。</p>' +
           '<span class="h">通用</span>' +
-          '<p>切换模式后需重启启动器生效；导出必须走托盘「退出」，直接关窗口会导致数据写不完、导不出。</p>'
+          '<p>切换模式后需重启启动器生效；导出必须走托盘「退出」，直接关窗口会导致数据写不完、导不出。</p>' +
+          '<p>抓包缓存可在「抓包 → 抓包缓存 → 清理」一键删除；日志、资源缓存等更多清理项见「清理与维护」。</p>'
       },
       gameEntry: {
         title: '游戏入口说明',
@@ -3568,6 +4622,34 @@ function createLauncherWindow() {
           '<p>出现花屏、闪烁、黑屏、画面撕裂，或启动即崩溃 → 关掉再试。切换后需重启启动器生效。</p>' +
           '<p>如果关掉后仍然卡死，说明驱动本身有问题，请改用下面的「兼容模式」。</p>'
       },
+      power: {
+        title: '高性能电源计划说明',
+        html:
+          '<p>Windows 默认电源计划会在低负载时给 CPU 降频省电，游戏里容易出现帧率忽高忽低、战斗瞬间掉帧。开启这个开关后，启动器启动时会自动把系统电源计划切到「高性能」，退出时再切回你原来的计划。</p>' +
+          '<span class="h">开启（默认）</span>' +
+          '<p>优点：CPU 保持较高频率，帧率更稳，卡顿和掉帧更少，适合打副本、跨服等对流畅度敏感的场景。</p>' +
+          '<p>缺点：待机功耗和发热会略高，笔记本用电池时续航会变短。</p>' +
+          '<span class="h">关闭</span>' +
+          '<p>不修改系统电源计划，完全按 Windows 自己的设置走；适合在意耗电、发热，或者机器本来就很充裕的情况。</p>' +
+          '<span class="h">注意</span>' +
+          '<p>只切到系统自带的「高性能」计划，不会改任何高级电源参数。退出启动器会自动还原；如果启动器异常退出没来得及还原，在 Windows「电源选项」里手动切回原来的计划即可。切换后需重启启动器生效。</p>'
+      },
+      cache: {
+        title: '资源本地缓存说明',
+        html:
+          '<p>把游戏的地图贴图、角色/站街 NPC、技能特效、音效、主程序模块这些<b>静态资源</b>缓存到本机。之后同样的资源直接从硬盘读，不再走腾讯的 CDN。</p>' +
+          '<span class="h">为什么值得开</span>' +
+          '<p>启动器给每个账号用独立的浏览器分区，缓存也跟着分开存。换一个账号就相当于重新下一次（一次游戏大约 70MB）。开启后所有账号共用同一份本地缓存，第二个账号起基本不再下载。</p>' +
+          '<span class="h">开启（默认）</span>' +
+          '<p>优点：进地图、进战斗、站街加载更快；换账号/清了浏览器缓存也不用重下；省流量。</p>' +
+          '<p>缺点：会在磁盘上占空间，缓存目录约 2GB 上限，90 天没访问的文件会自动清理。</p>' +
+          '<span class="h">关闭</span>' +
+          '<p>所有资源都走原站。适合怀疑缓存导致资源不更新、或磁盘空间紧张时排查。</p>' +
+          '<span class="h">注意</span>' +
+          '<p>只缓存资源文件，不缓存账号、登录凭证、协议封包，不改游戏逻辑。游戏更新用的 <code>entry.swf</code> / <code>resource.cfg</code> 不会被缓存，所以不会卡住游戏自身的版本更新。</p>' +
+          '<p>火影 OL 内部活动的 <code>assets/miniGame</code> / <code>flash/miniGame</code> 资源及 <code>NinjaJigsaw.swf</code> 保留官方加载地址，不经过启动器共享缓存代理，避免影响拼图图片与初始化；其它资源仍使用共享缓存。浏览器自身的 HTTP 缓存按正常规则管理。</p>' +
+          '<p>缓存目录：<code>%APPDATA%\\naruto-online-launcher\\res-cache</code>。开关立即影响后续请求；已加载的旧资源不会自动卸载，需要重新进入游戏，不必清空缓存或账号数据。</p>'
+      },
       software: {
         title: '兼容模式说明',
         html:
@@ -3601,15 +4683,44 @@ function createLauncherWindow() {
           '<span class="h">固定百分比</span>' +
           '<p>高分屏上如果系统放大让界面显得太大，选 100% 可以完全避开系统放大（窗口会偏小）。</p>'
       },
+      maintenance: {
+        title: '清理与维护说明',
+        html:
+          '<p>手动扫描并清理启动器产生的临时数据，不做后台定时任务。</p>' +
+          '<span class="h">可清理项</span>' +
+          '<p>抓包缓存（netlog / jsonl）、运行日志、Electron 缓存、游戏资源缓存、配置表缓存、奥义视频导入备份、更新临时文件。</p>' +
+          '<span class="h">绝对不能删的</span>' +
+          '<p>账号与登录凭证（<code>accounts.dat</code>）、配置（<code>config.json</code>）、当前奥义视频（<code>aoyi/videos</code> 与 <code>manifest.json</code>）都不在清理范围内。</p>' +
+          '<span class="h">会话分区</span>' +
+          '<p><code>Partitions/qq-&lt;QQ号&gt;</code> 是账号登录态。只要该 QQ 还保存在账号列表里，对应分区就显示为锁定、不可勾选、永不删除；其它分区默认不勾选，需要手动选择后才会清理。</p>' +
+          '<span class="h">清理后</span>' +
+          '<p>删除资源/配置缓存不会损坏游戏，下次进入会自动重新下载；删除日志不影响运行。个别文件被占用时会提示失败，关闭游戏或稍后重试即可。</p>'
+      },
+      shortcuts: {
+        title: '快捷键说明',
+        html:
+          '<p>游戏窗口的常用操作可以改键。点击当前按键后直接按新组合，Esc 取消。</p>' +
+          '<span class="h">可改的动作</span>' +
+          '<p>刷新、新建/关闭标签、关闭窗口、切换标签、显示/隐藏标签栏或账号栏、静音、打开更多侧栏。</p>' +
+          '<span class="h">保留键（不可占用）</span>' +
+          '<p><code>F9</code> 老板键、<code>F11</code> 全屏、<code>Esc</code>、<code>Ctrl+方向键</code>（透明度/变速）、<code>Alt+1~9</code>（固定切标签）、<code>Ctrl+Shift+B</code>（备用老板键）。</p>' +
+          '<span class="h">规则</span>' +
+          '<p>不能与其它动作重复；纯字母/数字（不带 Ctrl/Alt/Shift）会吞掉游戏输入，不允许。冲突或保留键会立即提示且不保存。「恢复默认」可一键还原。</p>'
+      },
+      trimMemory: {
+        title: '后台内存裁剪说明',
+        html:
+          '<p>每 2 分钟压缩一次后台窗口和非活跃标签的工作集，降低多开时的内存占用。</p>' +
+          '<span class="h">注意</span>' +
+          '<p>只处理后台进程，不动当前窗口、GPU 和启动器本身。切回后台窗口时可能有一瞬重新加载，属正常现象。</p>'
+      },
       about: {
         title: '关于',
         html:
-          '<span class="h">作者</span>' +
           '<span class="h">关于启动器</span>' +
-          '<p>火影忍者 Online 页游桌面启动器，开源项目，基于 Electron + PPAPI Flash。</p>' +
+          '<p>火影忍者 Online 页游桌面启动器，基于 Electron + PPAPI Flash。</p>' +
           '<span class="h">主要亮点</span>' +
-          '<p>多标签 / 多账号、一键启动、凭证自动登录与本地加密、画质与分辨率调节、变速、窗口透明度、老板键、绿色免安装。</p>' +
-          '<span class="h">开源与署名</span>' +
+          '<p>多标签 / 多账号、一键启动、凭证自动登录与本地加密、画质与分辨率调节、变速、窗口透明度、老板键、绿色免安装。</p>'
       },
     };
 
@@ -3638,7 +4749,6 @@ function createLauncherWindow() {
     document.getElementById('btnMin').onclick = function () { ipcRenderer.send('launcher-minimize'); };
     document.getElementById('btnClose').onclick = function () { ipcRenderer.send('launcher-close'); };
     document.getElementById('btnSettings').onclick = openSheet;
-    document.getElementById('aboutLink').onclick = function () { openHelp('about'); };
     document.getElementById('btnSheetClose').onclick = closeSheet;
     mask.onclick = closeSheet;
 
@@ -3663,6 +4773,18 @@ function createLauncherWindow() {
     });
     ipcRenderer.on('force-gpu-state', function (e, on) {
       const c = document.getElementById('gpuChk');
+      if (c) c.checked = !!on;
+    });
+    ipcRenderer.on('boost-power-state', function (e, on) {
+      const c = document.getElementById('powerChk');
+      if (c) c.checked = !!on;
+    });
+    ipcRenderer.on('asset-cache-state', function (e, on) {
+      const c = document.getElementById('cacheChk');
+      if (c) c.checked = !!on;
+    });
+    ipcRenderer.on('trim-memory-state', function (e, on) {
+      const c = document.getElementById('trimChk');
       if (c) c.checked = !!on;
     });
     ipcRenderer.on('game-entry-state', function (e, v) {
@@ -3743,6 +4865,9 @@ function createLauncherWindow() {
     launcherWindow.webContents.send('flash-choice', config.flashChoice);
     launcherWindow.webContents.send('capture-mode-state', normalizeCaptureMode(captureModeForUi));
     launcherWindow.webContents.send('force-gpu-state', config.forceGpu !== false);
+    launcherWindow.webContents.send('boost-power-state', config.boostPower !== false);
+    launcherWindow.webContents.send('asset-cache-state', config.assetCache !== false);
+    launcherWindow.webContents.send('trim-memory-state', config.trimBackgroundMemory !== false);
     launcherWindow.webContents.send('game-entry-state', normalizeGameEntry(config.gameEntry));
     launcherWindow.webContents.send('flash-quality-state', normalizeFlashQuality(config.flashQuality));
     launcherWindow.webContents.send('render-config-state', getRenderConfig());
@@ -3805,12 +4930,45 @@ function fitAspectBounds(bounds, edge, toolbar) {
   return out;
 }
 
+// 启动项 profile：每个启动项一个纯数据文件（src/launchers/<id>.js）。
+// 只白名单序列化下面的字段，函数/其它字段不会进入渲染进程。
+const LAUNCHER_PROFILE_KEYS = ['id', 'title', 'home', 'host', 'newWindow', 'supportsNewWindowMode'];
+
+function loadLauncherProfile(id) {
+  const safe = String(id || '').replace(/[^a-z0-9-]/gi, '');
+  if (!safe) return null;
+  try {
+    const raw = require('./src/launchers/' + safe + '.js');
+    const pick = {};
+    LAUNCHER_PROFILE_KEYS.forEach(function (k) {
+      if (raw && raw[k] !== undefined) pick[k] = raw[k];
+    });
+    pick.id = pick.id || safe;
+    if (pick.host && !/^[a-z0-9-]+\.html$/i.test(pick.host)) delete pick.host;
+    if (pick.newWindow !== 'tab' && pick.newWindow !== 'current') pick.newWindow = 'follow';
+    return pick;
+  } catch (e) {
+    log('启动项配置加载失败: ' + safe + ' ' + e.message, 'WARN');
+    return null;
+  }
+}
+
 function createGameWindow(url, gameName, account, opts) {
   if (!url) url = DEFAULT_URL;
   if (!gameName) gameName = '火影忍者Online';
 
   // plain = 非火影（如 4399）：加载极简窗口，不显示火影工具栏
   const plain = !!(opts && opts.plain);
+
+  // 启动项独立配置：纯网页启动器按 launcherId 加载自己的 profile / 宿主页
+  const launcherId = (opts && opts.launcherId) || (plain ? 'plain' : 'huoying');
+  const launcherProfile = plain ? (loadLauncherProfile(launcherId) || {
+    id: launcherId,
+    title: gameName,
+    home: url,
+    newWindow: 'follow',
+    supportsNewWindowMode: false
+  }) : null;
 
   // 游戏入口：官网（默认）/ QQ 游戏大厅 app_frame（闪客入口，登录页显示 QQ游戏）
   if (!plain && !(opts && opts.exactUrl) && config.gameEntry === 'qqgame') url = QQGAME_ENTRY_URL;
@@ -3897,13 +5055,25 @@ function createGameWindow(url, gameName, account, opts) {
     }
   }, 5000);
 
-  // 加载页面：火影用 game.html（带工具栏），其余（4399 等）用 browser.html（极简）
-  win.loadFile(plain ? 'src/ui/browser.html' : 'src/ui/game.html');
+  // 加载页面：火影用 game.html（带工具栏），其余（4399 等）用 profile 指定的纯网页宿主
+  const hostFile = plain
+    ? path.join('src', 'ui', (launcherProfile && launcherProfile.host) || 'browser.html')
+    : path.join('src', 'ui', 'game.html');
+  win.loadFile(hostFile);
 
   // 卡死/崩溃看门狗：宿主页面 + 每个 webview 客进程
   // 同时统计「标签页数」用于在线人数：每附加一个 webview 算 1，销毁时减 1
   const winLabel = 'game#slot' + (windowSlot || '?');
-  const tabEntry = { win, plain: !!plain, tabs: 0 };
+  const tabEntry = {
+    win,
+    plain: !!plain,
+    tabs: 0,
+    battleWarmed: false,
+    guests: [],
+    activeGuestId: null,
+    firstGuestAt: 0,
+    lastFocusedAt: Date.now()
+  };
   const guestWcs = [];   // 该窗口里的 webview 客进程（用于最小化/还原后强制重绘）
 
   // Flash 窗口化插件在最小化→还原、最大化→还原后经常不重绘（画面一动不动）。
@@ -3923,6 +5093,20 @@ function createGameWindow(url, gameName, account, opts) {
     attachShortcuts(guest, win);
     attachCredentialCapture(guest);
     attachFlashQualityPatch(guest);
+    // Flash PPAPI 崩溃：主进程也留一条日志，并先把倍率降回 1x
+    try {
+      guest.on('plugin-crashed', (e, name, version) => {
+        logPerfEvent('CRASH',
+          winLabel + ' plugin crashed name=' + (name || '?') + ' version=' + (version || '?') +
+          ' speed=' + currentSpeedRate + 'x ' + perfSummary(), 'ERROR');
+        resetSpeedAfterCrash('plugin-crashed');
+      });
+    } catch (e) { /* ignore */ }
+    try {
+      guest.on('crashed', () => {
+        logPerfEvent('CRASH', winLabel + ' webview crashed speed=' + currentSpeedRate + 'x ' + perfSummary(), 'ERROR');
+      });
+    } catch (e) { /* ignore */ }
     // 禁用捏合缩放；页面缩放/大屏适配由 game.html 统一处理，这里不要再锁缩放
     try { guest.setVisualZoomLevelLimits(1, 1); } catch (e) { /* ignore */ }
     // 隐藏滚动条：滚动条会占掉视口宽度，导致 1920 逻辑视口被压缩、右侧露出空白
@@ -3932,12 +5116,30 @@ function createGameWindow(url, gameName, account, opts) {
       });
     } catch (e) { /* ignore */ }
     guestWcs.push(guest);
+    try {
+      tabEntry.guests.push(guest);
+      if (!tabEntry.firstGuestAt) tabEntry.firstGuestAt = Date.now();
+      if (!tabEntry.activeGuestId) tabEntry.activeGuestId = guest.id;
+    } catch (e) { /* ignore */ }
     tabEntry.tabs++;
     trackGameContents(guest);
     applyProcessPriority();
     try {
+      guest.on('dom-ready', applyProcessPriority);
       guest.on('did-finish-load', applyProcessPriority);
       guest.on('did-stop-loading', applyProcessPriority);
+      guest.on('did-finish-load', () => setTimeout(() => audioVolume.apply(), 1500));
+      guest.on('did-finish-load', () => {
+        try {
+          if (tabEntry.battleWarmed) return;
+          if (!/^https:\/\/game\.huoying\.qq\.com\/main\.html/i.test(guest.getURL() || '')) return;
+          tabEntry.battleWarmed = true;
+          setTimeout(() => {
+            if (guest.isDestroyed() || config.battlePrefetch === false) return;
+            battlePrefetch.warm(assetCache).catch(() => {});
+          }, 20000);
+        } catch (e) { /* ignore */ }
+      });
     } catch (e) { /* ignore */ }
     // 页面跳转时同步网址调试窗口里的 URL（含登录后的 zone 参数）
     try {
@@ -3963,6 +5165,10 @@ function createGameWindow(url, gameName, account, opts) {
         tabEntry.tabs = Math.max(0, tabEntry.tabs - 1);
         const i = guestWcs.indexOf(guest);
         if (i >= 0) guestWcs.splice(i, 1);
+        const j = tabEntry.guests.indexOf(guest);
+        if (j >= 0) tabEntry.guests.splice(j, 1);
+        if (tabEntry.activeGuestId === guest.id) tabEntry.activeGuestId = null;
+        applyProcessPriority();
       });
     } catch (e) { /* ignore */ }
   });
@@ -3985,6 +5191,9 @@ function createGameWindow(url, gameName, account, opts) {
         account: plain ? null : account,
         diskCache: config.diskCache !== false,
         plain: plain,
+        launcherId: launcherId,
+        launcherProfile: plain ? launcherProfile : null,
+        launcherPrefs: (config.launcherPrefs && config.launcherPrefs[launcherId]) || {},
         windowSlot: windowSlot,
         flashQuality: normalizeFlashQuality(config.flashQuality),
         renderConfig: getRenderConfig(),
@@ -3992,7 +5201,9 @@ function createGameWindow(url, gameName, account, opts) {
         uiScale: getUiScale(),
         gameOpacity: normalizeGameOpacity(config.gameOpacity),
         muted: isAudioMuted,
-        speedUi: config.speedUi === 'toolbar' ? 'toolbar' : 'panel'
+        audioVolume: normalizeAudioVolume(config.audioVolume),
+        speedUi: config.speedUi === 'toolbar' ? 'toolbar' : 'panel',
+        shortcuts: shortcuts.getList(config.shortcuts)
       });
     }
 
@@ -4063,6 +5274,8 @@ function createGameWindow(url, gameName, account, opts) {
   });
 
   addListener('set-game-speed', (event, speed) => {
+    const senderWin = BrowserWindow.fromWebContents(event.sender);
+    if (senderWin !== win || !win || win.isDestroyed()) return;
     setSpeedRate(speed);
   });
 
@@ -4104,13 +5317,22 @@ function createGameWindow(url, gameName, account, opts) {
   });
 
   addListener('set-config', (event, key, value) => {
+    const senderWin = BrowserWindow.fromWebContents(event.sender);
+    if (senderWin !== win || !win || win.isDestroyed()) return;
+    if (key === 'fixedTimestep') value = false;
     if (key === 'tabDisplayMode') value = value === 'taskbar' ? 'taskbar' : 'sidebar';
     if (key === 'speedUi') value = value === 'toolbar' ? 'toolbar' : 'panel';
+    if (key === 'audioVolume') value = normalizeAudioVolume(value);
     config[key] = value;
     saveConfig();
+    if (key === 'fixedTimestep') applySwfPatchConfig();
     if (key === 'muted') {
       isAudioMuted = !!value;
       broadcastGameWindows('mute-update', isAudioMuted);
+    }
+    if (key === 'audioVolume') {
+      audioVolume.setVolume(value);
+      broadcastGameWindows('volume-update', value);
     }
     if (key === 'speedUi') broadcastGameWindows('speed-ui-update', value);
   });
@@ -4164,21 +5386,26 @@ function createGameWindow(url, gameName, account, opts) {
 
   win.on('blur', () => {
     win.webContents.send('window-blur');
+    applyProcessPriority();
   });
 
   win.on('focus', () => {
     lastGameWin = win;
+    tabEntry.lastFocusedAt = Date.now();
     win.webContents.send('window-focus');
+    applyProcessPriority();
   });
 
   win.on('minimize', () => {
     win.webContents.send('window-minimized');
+    applyProcessPriority();
   });
 
   win.on('restore', () => {
     win.webContents.send('window-restored');
     // 部分情况下从任务栏恢复只触发 show/focus，不触发 restore；这里主动聚焦一次
     try { win.focus(); } catch (e) { /* ignore */ }
+    applyProcessPriority();
     // 最小化→还原后 Flash 插件常常不重绘：分两次轻推，覆盖「一帧都不出」的情况
     setTimeout(repaintWindow, 150);
     setTimeout(repaintWindow, 700);
@@ -4232,6 +5459,7 @@ function createGameWindow(url, gameName, account, opts) {
   });
 
   gameWindows.push(tabEntry);
+  markRunStateGame();
   log('游戏窗口创建成功: ' + gameName);
   return win;
 }
@@ -4274,18 +5502,17 @@ function buildTrayMenuHtml() {
   return '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>' +
     '*{margin:0;padding:0;box-sizing:border-box}' +
     'html,body{height:100%;overflow-y:auto;overflow-x:hidden;background:transparent}' +
-    'body{padding:6px;font-family:"Microsoft YaHei",sans-serif;color:' + T.text + ';' +
+    'body{padding:5px;font-family:"Microsoft YaHei",sans-serif;color:' + T.text + ';' +
       'background:' + T.bg1 + ';border:1px solid ' + T.border + ';border-radius:10px}' +
     '.item{height:34px;display:flex;align-items:center;padding:0 12px;border-radius:7px;' +
       'font-size:13px;cursor:default;user-select:none;white-space:nowrap}' +
     '.item:hover{background:' + hoverBg + ';color:' + T.accent + '}' +
     '.item.danger:hover{background:rgba(239,68,68,.14);color:#ef4444}' +
-    '.sep{height:1px;margin:4px 8px;background:' + T.border + '}' +
+    '.sep{height:1px;margin:3px 8px;background:' + T.border + '}' +
     '</style></head><body>' +
     '<div class="item" data-action="show">显示启动器</div>' +
     '<div class="item" data-action="new">新建游戏窗口</div>' +
-    '<div class="item" data-action="debug">调试控制台</div>' +
-    '<div class="item" data-action="url-tool">网址调试</div>' +
+    '<div class="item" data-action="debug-center">调试中心</div>' +
     '<div class="sep"></div>' +
     '<div class="item danger" data-action="quit">退出</div>' +
     '<script>' +
@@ -4307,8 +5534,8 @@ function showTrayMenu() {
   }
   const scale = getUiScale();
   const baseW = 180;
-  // 5 项（显示/新建/调试控制台/网址调试/退出）+ 1 条分隔 + 上下内边距 + 余量
-  const baseH = 200;
+  // 3 项（显示/新建/调试中心）+ 1 条分隔 + 上下内边距 + 余量
+  const baseH = 156;
   const w = Math.round(baseW * scale);
   let h = Math.round(baseH * scale);
 
@@ -4382,8 +5609,9 @@ ipcMain.on('tray-menu-action', (event, action) => {
   closeTrayMenu();
   if (action === 'show') showLauncherWindow();
   else if (action === 'new') createGameWindow(DEFAULT_URL, '火影忍者Online');
-  else if (action === 'debug') openDebugConsole();
-  else if (action === 'url-tool') openUrlTool();
+  else if (action === 'debug-center') openDebugCenter('log');
+  else if (action === 'debug') openDebugCenter('log');
+  else if (action === 'url-tool') openDebugCenter('url');
   else if (action === 'quit') quitFromTray();
 });
 
@@ -4391,18 +5619,72 @@ ipcMain.on('tray-menu-close', (event) => {
   if (trayMenuWindow && event.sender === trayMenuWindow.webContents) closeTrayMenu();
 });
 
-function openDebugConsole() {
+function openDebugCenter(tab) {
+  const target = tab || 'log';
   try {
-    debugConsole.open();
-    try { debugConsole.write('perf', 'INFO', perfSummary()); } catch (e) { /* ignore */ }
+    debugCenter.open(target);
+    if (target === 'log') {
+      try {
+        const p = collectPerf();
+        const detail = p.per.length ? '\n  ' + p.per.join('\n  ') : '';
+        debugCenter.write('perf', 'INFO', perfSummary() + detail);
+      } catch (e) { /* ignore */ }
+    } else if (target === 'url') {
+      try { urlTool.refreshContext(); } catch (e) { /* ignore */ }
+    }
   } catch (e) {
-    log('打开调试控制台失败: ' + e.message, 'WARN');
+    log('打开调试中心失败: ' + e.message, 'WARN');
   }
 }
+
+function openDebugConsole() { openDebugCenter('log'); }
 
 ipcMain.on('open-debug-console', () => {
   openDebugConsole();
 });
+
+// 游戏窗口「更多」→ 打开启动器设置并滚动到对应分区
+ipcMain.on('open-settings-section', (event, section) => {
+  try {
+    if (!launcherWindow || launcherWindow.isDestroyed()) return;
+    if (launcherWindow.isMinimized()) launcherWindow.restore();
+    launcherWindow.show();
+    launcherWindow.focus();
+    launcherWindow.webContents.send('open-settings', String(section || ''));
+  } catch (e) { /* ignore */ }
+});
+
+ipcMain.on('debug-center-blank-watch', (event, on) => {
+  config.blankWatch = !!on;
+  saveConfig();
+  startBlankWatch();
+  try { debugCenter.write('blank', 'INFO', '黑屏/白屏检测: ' + (config.blankWatch ? '开启' : '关闭')); } catch (e) { /* ignore */ }
+});
+
+// game.html 的调试日志（插件崩溃/加载失败/崩溃面板）统一进调试控制台，避免再被空函数吞掉。
+ipcMain.on('game-debug-log', (event, data) => {
+  try {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || !gameWindows.some((g) => g && g.win === win)) return;
+    if (!data || data.message === undefined || data.message === null) return;
+    const level = String(data.level || 'info').toUpperCase();
+    const category = String(data.category || 'game').slice(0, 40);
+    const message = String(data.message).slice(0, 2000);
+    const outLevel = level === 'ERROR' ? 'ERROR' : level === 'WARN' ? 'WARN' : 'INFO';
+    try { debugCenter.write('game/' + category, outLevel, message); } catch (e) { /* ignore */ }
+    if (outLevel === 'ERROR' || outLevel === 'WARN') log('[game/' + category + '] ' + message, outLevel);
+  } catch (e) { /* ignore */ }
+});
+
+// 游戏窗口恢复面板：兼容模式重启（软件渲染 + 1x + 关闭强制 GPU）
+ipcMain.on('restart-safe-mode', (event) => {
+  try {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || !gameWindows.some((g) => g && g.win === win)) return;
+    restartToSafeMode('manual-overlay');
+  } catch (e) { /* ignore */ }
+});
+
 
 function getUrlToolContext() {
   // 火影跑在 game.html 的 <webview> 里，账号信息从 guest 所在窗口取
@@ -4484,17 +5766,23 @@ function navigateActiveGame(url) {
   }
 }
 
+function initUrlTool() {
+  urlTool.init({
+    getContext: getUrlToolContext,
+    getSession: getUrlToolSession,
+    navigate: navigateActiveGame,
+    openCenter: openDebugCenter,
+    isDebugSender: debugCenter.isTrustedSender,
+    log: (msg, level) => log(msg, level || 'INFO')
+  });
+}
+
 function openUrlTool() {
   try {
-    urlTool.init({
-      getContext: getUrlToolContext,
-      getSession: getUrlToolSession,
-      navigate: navigateActiveGame,
-      log: (msg, level) => log(msg, level || 'INFO')
-    });
-    urlTool.open();
+    initUrlTool();
+    openDebugCenter('url');
   } catch (e) {
-    log('打开网址调试失败: ' + e.message, 'WARN');
+    log('打开调试中心（网址）失败: ' + e.message, 'WARN');
   }
 }
 
@@ -4526,13 +5814,29 @@ function createTray() {
 ipcMain.on('launch-game', (event, data) => {
   log('收到启动游戏请求: ' + data.name + ' - ' + data.url);
   
-  // 非火影（4399 等）用极简窗口，与火影工具栏解耦
+  // 非火影（4399 等）用纯网页宿主，与火影工具栏解耦
   const plain = !/huoying\.qq\.com/i.test(data.url || '');
-  createGameWindow(data.url, data.name, null, { plain });
+  const launcherId = data.launcherId || (plain ? 'plain' : 'huoying');
+  createGameWindow(data.url, data.name, null, { plain, launcherId });
   
   if (launcherWindow) {
     launcherWindow.hide();
   }
+});
+
+// 各启动项独立偏好：只写 config.launcherPrefs[launcherId]，不影响其它启动项
+ipcMain.on('set-launcher-pref', (event, launcherId, key, value) => {
+  const id = String(launcherId || '').replace(/[^a-z0-9-]/gi, '');
+  const k = String(key || '');
+  if (!id || !/^[a-z][a-z0-9]{0,30}$/i.test(k) || k === '__proto__' || k === 'constructor') return;
+  if (!config.launcherPrefs || typeof config.launcherPrefs !== 'object' || Array.isArray(config.launcherPrefs)) {
+    config.launcherPrefs = {};
+  }
+  const pref = (config.launcherPrefs[id] && typeof config.launcherPrefs[id] === 'object')
+    ? config.launcherPrefs[id] : {};
+  pref[k] = value;
+  config.launcherPrefs[id] = pref;
+  saveConfig();
 });
 
 // 内存监控：game.html 定时上报各标签 webContentsId，超阈值回传提示重载
@@ -4606,29 +5910,303 @@ ipcMain.on('save-accounts-window', (event, list) => {
   log('[accounts] 顺序已保存');
 });
 
+function aoyiParentWindow() {
+  return aoyiManagerWindow && !aoyiManagerWindow.isDestroyed() ? aoyiManagerWindow : undefined;
+}
+
+ipcMain.on('open-hidden-settings', function () { openAoyiManagerWindow(); });
+ipcMain.on('open-aoyi-manager', function () { openAoyiManagerWindow(); });
+
+ipcMain.handle('aoyi-status', function () {
+  try { return aoyiStore.getStatus(); } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('hidden-settings', function () {
+  return { fixedTimestep: false };
+});
+
+ipcMain.handle('aoyi-import', async function () {
+  const opts = {
+    title: '选择奥义视频 ZIP',
+    properties: ['openFile'],
+    filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+  };
+  const parent = aoyiParentWindow();
+  let picked;
+  try {
+    picked = parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts);
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  if (!picked || picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
+  try {
+    const status = await aoyiStore.importZip(picked.filePaths[0]);
+    try { videoCache.reload(); } catch (e) { aoyiLog('视频库刷新失败: ' + e.message, 'WARN'); }
+    return status;
+  } catch (e) {
+    aoyiLog('导入失败: ' + e.message, 'WARN');
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('aoyi-delete', async function () {
+  const opts = {
+    type: 'warning',
+    buttons: ['取消', '删除'],
+    defaultId: 0,
+    cancelId: 0,
+    title: '删除奥义视频',
+    message: '确定删除当前导入的全部奥义视频？',
+    detail: '删除后游戏会回源 CDN。建议先关闭游戏窗口，避免文件占用。'
+  };
+  const parent = aoyiParentWindow();
+  let ans;
+  try {
+    ans = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  if (!ans || ans.response !== 1) return { ok: false, canceled: true };
+  try {
+    const status = await aoyiStore.deleteAll();
+    try { videoCache.reload(); } catch (e) { aoyiLog('视频库刷新失败: ' + e.message, 'WARN'); }
+    return status;
+  } catch (e) {
+    aoyiLog('删除失败: ' + e.message, 'WARN');
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.on('aoyi-open-dir', function () {
+  if (!aoyiStartupReady) {
+    aoyiLog('视频库恢复未完成，未创建/打开视频目录', 'WARN');
+    return;
+  }
+  try {
+    fs.mkdirSync(AOYI_VIDEO_DIR, { recursive: true });
+    shell.openPath(AOYI_VIDEO_DIR);
+  } catch (e) {
+    aoyiLog('打开视频目录失败: ' + e.message, 'WARN');
+  }
+});
+
+function attachDiagnostics(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  try {
+    wc.on('console-message', (event, level, message, line, sourceId) => {
+      if (!message) return;
+      if (/Electron Security Warning|Insecure Content-Security-Policy/i.test(String(message))) return;
+      const lv = level >= 3 ? 'ERROR' : level === 2 ? 'WARN' : 'INFO';
+      let src = String(sourceId || 'console');
+      try { src = new URL(src).pathname || src; } catch (e) { /* ignore */ }
+      debugCenter.write('console', lv, message + ' @' + src + ':' + line);
+    });
+  } catch (e) { /* ignore */ }
+  try {
+    wc.on('did-fail-load', (event, code, desc, url, isMainFrame) => {
+      debugCenter.write('load', 'ERROR', '加载失败 ' + code + ' ' + desc + ' ' + (url || '') + (isMainFrame ? '（主框架）' : ''));
+    });
+  } catch (e) { /* ignore */ }
+  try {
+    wc.on('preload-error', (event, preloadPath, error) => {
+      debugCenter.write('preload', 'ERROR', String(preloadPath || '') + ': ' + (error && error.message ? error.message : error));
+    });
+  } catch (e) { /* ignore */ }
+}
+
+let blankTimer = null;
+let blankConsecutive = 0;
+let blankWarned = false;
+
+function stopBlankWatch() {
+  if (blankTimer) {
+    clearInterval(blankTimer);
+    blankTimer = null;
+  }
+  blankConsecutive = 0;
+  blankWarned = false;
+}
+
+function startBlankWatch() {
+  stopBlankWatch();
+  if (config.blankWatch !== true) return;
+  blankTimer = setInterval(() => {
+    try {
+      const guest = getActiveGameGuest();
+      if (!guest || guest.isDestroyed()) { blankConsecutive = 0; return; }
+      const url = (() => { try { return guest.getURL(); } catch (e) { return ''; } })();
+      guest.capturePage().then((img) => {
+        if (!img || img.isEmpty()) {
+          debugCenter.write('blank', 'WARN', '画面采样不可用，已停止黑屏/白屏检测');
+          config.blankWatch = false;
+          stopBlankWatch();
+          return;
+        }
+        const small = img.resize({ width: 64, height: 36 });
+        const bmp = small.toBitmap();
+        let sum = 0, sum2 = 0, n = 0;
+        for (let i = 0; i + 3 < bmp.length; i += 4) {
+          const y = 0.114 * bmp[i] + 0.587 * bmp[i + 1] + 0.299 * bmp[i + 2];
+          sum += y; sum2 += y * y; n++;
+        }
+        if (!n) return;
+        const avg = sum / n;
+        const variance = Math.max(0, sum2 / n - avg * avg);
+        const blank = (avg < 8 || avg > 247) && variance < 4;
+        if (blank) {
+          blankConsecutive++;
+          if (blankConsecutive >= 3 && !blankWarned) {
+            blankWarned = true;
+            debugCenter.write('blank', 'WARN',
+              '疑似' + (avg < 8 ? '黑屏' : '白屏') + ' url=' + url +
+              ' avg=' + avg.toFixed(1) + ' var=' + variance.toFixed(1) +
+              ' 连续=' + blankConsecutive);
+          }
+        } else {
+          blankConsecutive = 0;
+          blankWarned = false;
+        }
+      }).catch((e) => {
+        debugCenter.write('blank', 'WARN', '画面采样失败，已停止检测: ' + e.message);
+        config.blankWatch = false;
+        saveConfig();
+        stopBlankWatch();
+      });
+    } catch (e) { /* ignore */ }
+  }, 10000);
+}
+
+function getDebugEnv() {
+  const ctx = getUrlToolContext();
+  let qq = ctx.qq || '';
+  if (!qq && ctx.partition) {
+    const m = /qq-(\d+)/i.exec(ctx.partition);
+    if (m) qq = m[1];
+  }
+  const masked = qq ? (qq.slice(0, 2) + '***' + qq.slice(-2)) : '';
+  return {
+    appVersion: CURRENT_VERSION,
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    os: process.platform + ' ' + os.release(),
+    cpu: (os.cpus()[0] || {}).model || '',
+    memory: { total: os.totalmem(), free: os.freemem() },
+    gpu: { forceGpu: config.forceGpu !== false, softwareRender: SOFTWARE_RENDER },
+    flash: { path: FLASH_PATH, version: FLASH_VERSION },
+    blankWatch: config.blankWatch === true,
+    currentUrl: ctx.currentUrl || '',
+    partition: ctx.partition || '',
+    windowTitle: ctx.windowTitle || '',
+    qq: masked
+  };
+}
+
 app.whenReady().then(async () => {
   log('应用启动');
+  debugCenter.init({
+    getEnv: getDebugEnv,
+    getTheme: getUiTheme,
+    userDataDir: app.getPath('userData'),
+    log
+  });
+  initUrlTool();
+  app.on('web-contents-created', (e, wc) => { attachDiagnostics(wc); });
 
   // 奥义 H.264 本地缓存：先把 127.0.0.1 静态服务起好，再让窗口开始加载
-  videoCache.init({
-    videoDir: getResourcePath('videos'),
+  // 恢复完成前不迁移、不加载视频库。失败仍允许启动游戏回源。
+  try {
+    initAoyiStore();
+    await aoyiStore.recover();
+    try {
+      const migrated = await aoyiStore.ensureMigrated(getResourcePath('videos'));
+      if (migrated && migrated.migrated) {
+        aoyiLog('旧内置奥义视频已迁移 ' + migrated.count + ' 个');
+      }
+    } catch (e) {
+      aoyiLog('旧视频迁移失败: ' + e.message, 'WARN');
+    }
+    aoyiStartupReady = aoyiStore.getOperationState().recovery === 'ready';
+  } catch (e) {
+    aoyiLog('视频库恢复失败，禁用库变更/视频备份清理，本次游戏回源: ' + e.message, 'WARN');
+  }
+
+  if (aoyiStartupReady) {
+    videoCache.init({
+      videoDir: AOYI_VIDEO_DIR,
+      manifestFile: AOYI_MANIFEST,
+      log,
+      onLog: (level, msg) => {
+        try { debugCenter.write('video', level, msg); } catch (e) { /* ignore */ }
+      },
+      onVideoRequest: (entry) => {
+        try { debugCenter.video(entry); } catch (e) { /* ignore */ }
+      }
+    });
+    await videoCache.start();
+  }
+
+  // 游戏静态资源本地缓存：跨账号共享（partition 隔离导致每个账号各下一份）。
+  // 唯一 onBeforeRequest 监听器由它注册，内部先问 videoCache.resolve()。
+  battlePrefetch.init({
+    file: path.join(app.getPath('userData'), 'battle-prefetch.json'),
+    log
+  });
+  assetCache.init({
+    cacheDir: path.join(app.getPath('userData'), 'res-cache'),
+    enabled: true,   // 先按开启跑，loadConfig 之后再套用用户配置
+    patch: {
+      dir: getResourcePath('mods', 'swf'),
+      entry: false,
+      core: false,
+      battle: false
+    },
+    onAsset: (pathname) => battlePrefetch.record(pathname),
+    onPatchLog: (msg, level) => {
+      try {
+        const line = '[' + new Date().toISOString() + '] [' + (level === 'warn' ? 'WARN' : 'PATCH') + '] ' + msg + '\n';
+        fs.appendFileSync(LOG_FILE, line, 'utf8');
+      } catch (e) { /* ignore */ }
+    },
     log,
     onLog: (level, msg) => {
-      try { debugConsole.write('video', level, msg); } catch (e) { /* ignore */ }
+      try { debugCenter.write('cache', level, msg); } catch (e) { /* ignore */ }
     }
   });
-  await videoCache.start();
+  await assetCache.start();
+  qqgameEntry.setHttpStatusHandler(routeHallHttpError);
   app.on('web-contents-created', (e, wc) => {
-    try { videoCache.attach(wc.session); } catch (err) { /* ignore */ }
+    try { assetCache.attach(wc.session); } catch (err) { /* ignore */ }
+    try { qqgameEntry.attach(wc.session); } catch (err) { /* ignore */ }
   });
   try {
-    webContents.getAllWebContents().forEach((wc) => videoCache.attach(wc.session));
+    webContents.getAllWebContents().forEach((wc) => {
+      assetCache.attach(wc.session);
+      try { qqgameEntry.attach(wc.session); } catch (err) { /* ignore */ }
+    });
   } catch (e) { /* ignore */ }
 
   resetSettingsIfNeeded();
   loadConfig();
+  startBlankWatch();
+  applySwfPatchConfig();
+  // 上次的 run-state 只做清理（不再降级 GPU / 重置变速 / 弹窗）；随后写入本次运行标记
+  checkAbnormalExit();
+  writeRunState();
+  // 游戏音量：Windows Core Audio 会话音量，独立于静音开关
+  try {
+    audioVolume.start({ exePath: process.execPath, log });
+    audioVolume.setVolume(normalizeAudioVolume(config.audioVolume));
+  } catch (e) {
+    log('音量服务初始化失败: ' + e.message, 'WARN');
+  }
+  // 资源本地缓存开关按配置生效（默认开启）
+  try { assetCache.setEnabled(config.assetCache !== false); } catch (e) { /* ignore */ }
+  try { memoryTrim.init({ log }); } catch (e) { /* ignore */ }
   // 抓包模式一次性：本次运行继续抓包，但配置立即复位，避免下次启动继续生成抓包文件
   consumeCaptureModeOnce();
+  // 高性能电源计划（退出/关闭开关时恢复）
+  applyPowerPlan();
   // DPI 诊断：确认高分屏机器上游戏是否真的按 1:1 运行（scaleFactor 应为 1）
   try {
     const d = screen.getPrimaryDisplay();
@@ -4659,7 +6237,7 @@ app.whenReady().then(async () => {
   // 初始化流量抓包层（关闭时零副作用）
   // [全量抓包] CDP 抓包（http-*.jsonl）只有全量模式和喵问答模式需要（喵问答要靠它拿配图）；
   // 组织统计 / 忍者检测走 net-log，不需要它
-  const needCdp = CAPTURE_MODE === 'full' || CAPTURE_MODE === 'miao' || CAPTURE_MODE === 'shop';
+  const needCdp = CAPTURE_MODE === 'full' || CAPTURE_MODE === 'miao' || CAPTURE_MODE === 'shop' || CAPTURE_MODE === 'caiqi' || CAPTURE_MODE === 'battlefield';
   capture.initCapture({ enabled: needCdp });
   if (CAPTURE_MODE === 'full') {
     log('[capture] 全量抓包已开启，输出目录: ' + capture.getCaptureDir());
@@ -4667,6 +6245,10 @@ app.whenReady().then(async () => {
     log('[capture] 喵问答抓包已开启（net-log + CDP）');
   } else if (CAPTURE_MODE === 'shop') {
     log('[capture] 商城特惠抓包已开启（net-log + CDP）');
+  } else if (CAPTURE_MODE === 'caiqi') {
+    log('[capture] 彩旗献礼抓包已开启（net-log + CDP）');
+  } else if (CAPTURE_MODE === 'battlefield') {
+    log('[capture] 战场的召唤抓包已开启（net-log + CDP）');
   } else if (CAPTURE_MODE === 'stats') {
     log('[capture] 组织统计抓包已开启（net-log）');
   }
@@ -4691,22 +6273,37 @@ app.whenReady().then(async () => {
     }
   }, 3000);
 
-  // 上次运行 GPU 进程崩溃过 → 已自动降级，启动后提示一次
+  // 显卡进程崩溃（真实崩溃）→ 启动后提示一次；异常退出标记不再提示
   if (config.gpuCrashAt) {
     const crashAt = config.gpuCrashAt;
+    const crashReason = config.gpuCrashReason || 'gpu-crash';
     delete config.gpuCrashAt;
+    delete config.gpuCrashReason;
     saveConfig();
-    setTimeout(() => {
-      dialog.showMessageBox({
-        type: 'warning',
-        title: '已自动关闭强制启用 GPU',
-        message: '上次运行检测到显卡进程崩溃。',
-        detail: '已在「设置 → 性能」里自动关闭「强制启用 GPU」（' + crashAt + '）。\n' +
-          '如果之后画面正常，保持关闭即可；需要恢复可重新打开。\n' +
-          '若关闭后仍会卡死，可再开启「兼容模式」。',
-        buttons: ['知道了']
-      }).catch(() => {});
-    }, 1500);
+    if (crashReason !== 'abnormal-exit') {
+      setTimeout(() => {
+        dialog.showMessageBox({
+          type: 'info',
+          title: '提示',
+          message: '上次运行检测到显卡进程崩溃。',
+          detail: '已在「设置 → 性能」里自动关闭「强制启用 GPU」（检测时间：' + formatLocalTime(crashAt) + '）。\n' +
+            '同时已把变速重置为 1x。\n' +
+            '如果之后画面正常，保持关闭即可；需要恢复可重新打开。\n' +
+            '若关闭后仍会白屏/卡死，可在「设置 → 性能」里开启「兼容模式」。',
+          buttons: ['知道了', '去更改'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true
+        }).then((r) => {
+          if (r.response === 1 && launcherWindow && !launcherWindow.isDestroyed()) {
+            if (launcherWindow.isMinimized()) launcherWindow.restore();
+            launcherWindow.show();
+            launcherWindow.focus();
+            launcherWindow.webContents.send('open-settings', 'perf');
+          }
+        }).catch(() => {});
+      }, 1500);
+    }
   }
 
   
@@ -4729,6 +6326,11 @@ app.whenReady().then(async () => {
         gw.win.webContents.send('theme-update', themeColors);
       }
     });
+    const uiTheme = getUiTheme();
+    if (aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()) {
+      try { aoyiManagerWindow.webContents.send('aoyi-theme', uiTheme); } catch (e) { /* ignore */ }
+    }
+    try { debugCenter.refreshTheme(uiTheme); } catch (e) { /* ignore */ }
   });
 
   // 启动器自绘标题栏：最小化 / 关闭
@@ -4771,11 +6373,15 @@ app.whenReady().then(async () => {
     config.captureEnabled = (mode !== 'off');   // 兼容老字段
     captureModeForUi = mode;
     saveConfig();
-    const label = mode === 'stats' ? '组织统计（生成 Excel）'
-      : (mode === 'full' ? '全量抓包（导出原始文件）'
-        : (mode === 'quiz' ? '题库抓包（忍者检测）'
-          : (mode === 'miao' ? '题库抓包（喵问答）'
-            : (mode === 'shop' ? '商城特惠（导出 JSON + 图片）' : '关闭'))));
+    const label = ({
+      stats: '组织统计（生成 Excel）',
+      full: '全量抓包（导出原始文件）',
+      quiz: '题库抓包（忍者检测）',
+      miao: '题库抓包（喵问答）',
+      shop: '商城特惠（导出 JSON + 图片）',
+      caiqi: '彩旗献礼（导出 JSON + 图片）',
+      battlefield: '战场的召唤（导出 JSON + 图片）'
+    })[mode] || '关闭';
     log('[capture] 抓包模式已切换为: ' + mode);
     const { response } = await dialog.showMessageBox({
       type: 'info',
@@ -4788,6 +6394,170 @@ app.whenReady().then(async () => {
       app.relaunch();
       app.quit();
     }
+  });
+
+  // 高性能电源计划：即时生效，不需要重启
+  ipcMain.on('set-boost-power', (event, on) => {
+    config.boostPower = !!on;
+    saveConfig();
+    log('高性能电源计划已' + (on ? '开启' : '关闭'));
+    try {
+      if (on) applyPowerPlan();
+      else restorePowerPlan();
+    } catch (e) {
+      log('切换电源计划失败: ' + e.message, 'WARN');
+    }
+  });
+
+  // QQ 群：按顺序探测人数，满员自动切下一个群
+  const QQ_GROUP_INVITES = [
+    { name: '一群', url: 'https://qm.qq.com/q/kHOKaFZRqo', limit: 500 },
+    { name: '二群', url: 'https://qm.qq.com/q/5vnXehk6fC', limit: 500 }
+  ];
+  let qqGroupProbing = false;
+
+  // 群分享页是前端渲染，静态 HTML 没有人数；用不可见窗口读出 .member-count 文本
+  function readQQGroupMemberCount(probe) {
+    const deadline = Date.now() + 5000;
+    return new Promise((resolve) => {
+      const tick = () => {
+        if (!probe || probe.isDestroyed()) return resolve(null);
+        probe.webContents.executeJavaScript(
+          "(function(){var el=document.querySelector('.member-count');return el?String(el.textContent||''):'';})()",
+          true
+        ).then((text) => {
+          const m = /(\d+)\s*人/.exec(text || '');
+          if (m) return resolve(Number(m[1]));
+          if (Date.now() >= deadline) return resolve(null);
+          setTimeout(tick, 250);
+        }).catch(() => {
+          if (Date.now() >= deadline) return resolve(null);
+          setTimeout(tick, 250);
+        });
+      };
+      tick();
+    });
+  }
+
+  function probeQQGroupMemberCount(link) {
+    return new Promise((resolve) => {
+      let probe = null;
+      let settled = false;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
+        if (probe && !probe.isDestroyed()) { try { probe.destroy(); } catch (e) { /* ignore */ } }
+        resolve(value);
+      };
+      try {
+        probe = new BrowserWindow({
+          show: false, width: 480, height: 640, skipTaskbar: true,
+          webPreferences: {
+            partition: 'qq-group-probe',
+            nodeIntegration: false, contextIsolation: true, sandbox: true,
+            images: false, backgroundThrottling: false
+          }
+        });
+      } catch (e) {
+        return resolve(null);
+      }
+      probe.webContents.on('new-window', (event) => event.preventDefault());
+      probe.webContents.on('will-navigate', (event, url) => {
+        if (!/^https:\/\/(qm|qun)\.qq\.com\//.test(url)) event.preventDefault();
+      });
+      const timer = setTimeout(() => done(null), 9000);
+      probe.loadURL(link.url).catch(() => { /* 失败按探测不到处理 */ });
+      readQQGroupMemberCount(probe).then((count) => {
+        clearTimeout(timer);
+        done(count);
+      });
+    });
+  }
+
+  ipcMain.handle('join-qq-group', async () => {
+    if (qqGroupProbing) return { ok: false, busy: true };
+    qqGroupProbing = true;
+    try {
+      for (const link of QQ_GROUP_INVITES) {
+        const count = await probeQQGroupMemberCount(link);
+        if (count === null) {
+          // 探测失败不阻塞：直接打开当前群，保证按钮始终可用
+          return { ok: true, url: link.url, count: null };
+        }
+        if (count < link.limit) {
+          return { ok: true, url: link.url, count: count, limit: link.limit };
+        }
+        log('[qq-group] ' + link.name + ' 已满（' + count + '/' + link.limit + '），尝试下一个');
+      }
+      return { ok: false, full: true, url: QQ_GROUP_INVITES[0].url };
+    } finally {
+      qqGroupProbing = false;
+    }
+  });
+
+  // 资源本地缓存：即时生效，不需要重启
+  ipcMain.on('set-asset-cache', (event, on) => {
+    config.assetCache = !!on;
+    saveConfig();
+    try { assetCache.setEnabled(!!on); } catch (e) { /* ignore */ }
+  });
+
+  // 兼容旧窗口消息：只恢复停用策略，忽略开启参数
+  ipcMain.on('set-fixed-timestep', () => {
+    config.fixedTimestep = false;
+    saveConfig();
+    applySwfPatchConfig();
+  });
+
+  // 不向产品窗口暴露旧安装残留清单中的名称或开关
+  ipcMain.handle('get-patches', () => {
+    return [];
+  });
+
+  // 旧逐项补丁消息不再写入任何 id，也不能恢复替换
+  ipcMain.on('set-patch-enabled', () => {
+    config.fixedTimestep = false;
+    saveConfig();
+    applySwfPatchConfig();
+  });
+
+  // 快捷键：列表 / 改键 / 恢复默认
+  ipcMain.handle('get-shortcuts', () => shortcuts.getList(config.shortcuts));
+
+  ipcMain.handle('set-shortcut', (event, id, chord) => {
+    const result = shortcuts.set(config.shortcuts, String(id || ''), chord);
+    if (!result.ok) return result;
+    config.shortcuts = result.map;
+    saveConfig();
+    const list = shortcuts.getList(config.shortcuts);
+    gameWindows.forEach((gw) => {
+      if (gw && gw.win && !gw.win.isDestroyed()) {
+        try { gw.win.webContents.send('shortcuts-state', list); } catch (e) { /* ignore */ }
+      }
+    });
+    log('快捷键已更新: ' + id + ' = ' + shortcuts.normalizeChord(chord));
+    return { ok: true, list: list };
+  });
+
+  ipcMain.handle('reset-shortcuts', () => {
+    config.shortcuts = shortcuts.defaults();
+    saveConfig();
+    const list = shortcuts.getList(config.shortcuts);
+    gameWindows.forEach((gw) => {
+      if (gw && gw.win && !gw.win.isDestroyed()) {
+        try { gw.win.webContents.send('shortcuts-state', list); } catch (e) { /* ignore */ }
+      }
+    });
+    log('快捷键已恢复默认');
+    return list;
+  });
+
+
+
+  ipcMain.on('set-trim-memory', (event, on) => {
+    config.trimBackgroundMemory = !!on;
+    saveConfig();
+    log('后台内存裁剪已' + (on ? '开启' : '关闭'));
   });
 
   // 强制启用 GPU：命令行开关需在启动前设置，故提示重启
@@ -4884,6 +6654,47 @@ app.whenReady().then(async () => {
     } catch (e) {}
   });
 
+  // 清理与维护：扫描 / 按项清理 / 打开数据目录
+  // aoyi-backups 在 maintenance 内调用同一 aoyiStore 的实时状态/锁；恢复失败不阻塞其它清理项。
+  ipcMain.handle('maintenance-scan', async () => {
+    try {
+      return await maintenance.scan({
+        userData: app.getPath('userData'),
+        getProtection: getAccountProtection
+      });
+    } catch (e) {
+      log('维护扫描失败: ' + e.message, 'WARN');
+      return [];
+    }
+  });
+
+  ipcMain.handle('maintenance-run', async (event, ids) => {
+    let results = [];
+    try {
+      results = await maintenance.run(ids, {
+        userData: app.getPath('userData'),
+        getProtection: getAccountProtection
+      });
+    } catch (e) {
+      log('维护清理失败: ' + e.message, 'WARN');
+      return { results: [], freed: 0 };
+    }
+    const freed = results.reduce(function (sum, r) { return sum + (r && r.ok ? (r.bytes || 0) : 0); }, 0);
+    const removed = results.filter(function (r) { return r && r.ok; }).length;
+    if (removed) log('手动清理维护: ' + removed + ' 项, 释放 ' + (freed / 1048576).toFixed(1) + ' MB', 'WARN');
+    return { results: results, freed: freed };
+  });
+
+  ipcMain.handle('maintenance-reveal', async () => {
+    try {
+      await shell.openPath(app.getPath('userData'));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  });
+
+
   // 软件渲染（兼容模式）：启动参数需在 app ready 前设置，故提示重启
   ipcMain.on('set-software-render', async (event, on) => {
     config.softwareRender = !!on;
@@ -4908,34 +6719,24 @@ app.whenReady().then(async () => {
   // 标签节流：双开时冻结非活跃标签，资源全部给当前玩的标签
   ipcMain.on('set-tab-throttle', (event, data) => {
     try {
-      if (!data || !data.webContentsId) return;
-      const wc = webContents.fromId(data.webContentsId);
-      if (wc && !wc.isDestroyed()) {
-        wc.setBackgroundThrottling(!!data.throttled);
-      }
+      const owned = ownedTabGuest(event, data);
+      if (!owned) return;
+      owned.wc.setBackgroundThrottling(!!data.throttled);
     } catch (e) {}
   });
 
   // 标签优先级：活跃标签渲染进程高于普通，后台标签回到 NORMAL
   ipcMain.on('set-tab-priority', (event, data) => {
     try {
-      if (!data || !data.webContentsId) return;
-      const wc = webContents.fromId(data.webContentsId);
-      if (!wc || wc.isDestroyed()) return;
-      // getProcessId() 返回的是 Chromium 内部进程号，必须用 getOSProcessId() 拿系统 PID
-      const pid = (typeof wc.getOSProcessId === 'function') ? wc.getOSProcessId() : 0;
-      if (!pid) return;
-      if (!wc.__priorityHooked) {
-        wc.__priorityHooked = true;
-        wc.once('destroyed', () => { parkedProcessPids.delete(pid); });
-      }
+      const owned = ownedTabGuest(event, data);
+      if (!owned) return;
+      const { entry, wc } = owned;
+      wc.__tabStateKnown = true;
+      // guest 尚无 OS PID 也先同步身份；新进程由统一优先级入口补设。
       if (data.active) {
-        parkedProcessPids.delete(pid);
-        setProcessPriority(pid, (config.highPriority !== false) ? PRIORITY_ACTIVE : PRIORITY_IDLE);
-      } else {
-        parkedProcessPids.add(pid);
-        setProcessPriority(pid, PRIORITY_IDLE);
-      }
+        entry.activeGuestId = wc.id;
+      } else if (entry.activeGuestId === wc.id) entry.activeGuestId = null;
+      applyProcessPriority();
     } catch (e) {}
   });
 
@@ -4995,15 +6796,63 @@ app.whenReady().then(async () => {
     if (config.highPriority !== false) applyProcessPriority();
   }, 15000);
 
-  // 性能快照：只在调试控制台记录时写入（30s 一次），不再落 C 盘
+  // 音量：新出现的 Audio Service / Flash 音频会话可能晚于滑杆创建，定时补一次
   setInterval(() => {
-    if (!debugConsole.isRecording()) return;
+    if (gameWindows.length && normalizeAudioVolume(config.audioVolume) !== 100) {
+      audioVolume.apply();
+    }
+  }, 10000);
+
+  // 后台工作集裁剪：每 2 分钟一次，只动后台窗口/非活跃标签
+  setInterval(() => {
+    try {
+      if (config.trimBackgroundMemory === false) return;
+      const pids = collectBackgroundTrimPids();
+      if (pids.length) memoryTrim.trim(pids).then((result) => {
+        if (result && (result.fail || result.disabled)) {
+          log('后台内存裁剪未完全成功：ok=' + result.ok + ' fail=' + result.fail +
+            ' exited=' + result.exited + ' disabled=' + !!result.disabled +
+            ' reason=' + (result.reason || 'api'), 'WARN');
+        }
+      }).catch((e) => log('后台内存裁剪服务失败: ' + e.message, 'WARN'));
+    } catch (e) { log('后台内存裁剪失败: ' + e.message, 'WARN'); }
+  }, 120000);
+
+  // 性能快照 / 内存看门狗（30s 一次）
+  setInterval(() => {
     try {
       const p = collectPerf();
-      const detail = p.per.length ? '\n  ' + p.per.join('\n  ') : '';
-      debugConsole.write('perf', 'INFO', perfSummary() + detail);
+      const totalMB = Math.round(os.totalmem() / 1024 / 1024);
+      const usedMB = p.rss || 0;
+      const ratio = totalMB > 0 ? usedMB / totalMB : 0;
+
+      // 内存偏高：写一条 WARN，5 分钟限频一次
+      if (usedMB > Math.min(3500, totalMB * 0.75) && Date.now() - lastMemoryWarnAt > 5 * 60 * 1000) {
+        lastMemoryWarnAt = Date.now();
+        logPerfEvent('MEM', '内存占用偏高 rss=' + usedMB + 'MB / ' + totalMB + 'MB (' +
+          Math.round(ratio * 100) + '%) ' + perfSummary(), 'WARN');
+      }
+
+      // 接近系统上限：只提示一次，不自动关标签/重载
+      if (ratio > 0.88 && !memoryWarnedThisSession) {
+        memoryWarnedThisSession = true;
+        gameWindows.forEach((gw) => {
+          if (!gw || !gw.win || gw.win.isDestroyed()) return;
+          try { gw.win.webContents.send('memory-warning', { rssMB: usedMB, totalMB: totalMB }); } catch (e) { /* ignore */ }
+        });
+      }
+
+      if (debugCenter.isRecording()) {
+        const detail = p.per.length ? '\n  ' + p.per.join('\n  ') : '';
+        debugCenter.write('perf', 'INFO', perfSummary() + detail);
+      }
     } catch (e) { /* ignore */ }
   }, 30000);
+
+  // 系统关机/重启：清理运行标记，且不要再把正在退出的 GPU 进程当成崩溃
+  try {
+    powerMonitor.on('shutdown', () => { shutdownInProgress = true; clearRunState(); });
+  } catch (e) { /* ignore */ }
 });
 
 app.on('window-all-closed', () => {
@@ -5025,14 +6874,26 @@ app.on('before-quit', () => {
   // 真正退出：允许启动器窗口关闭（否则其 close 拦截会让 app.quit() 被取消，
   // 自动更新 quitAndInstall() / 托盘退出都会失效）
   isQuitting = true;
+  if (quitCleanupStarted) return;
+  quitCleanupStarted = true;
+  clearRunState();
 
   // 账号异步保存可能还没落盘，退出前同步补一次
   flushAccountSaveSync();
+  // 恢复用户原来的电源计划
+  try { restorePowerPlan(); } catch (e) { /* ignore */ }
 
   // 关闭本地视频服务
   try { videoCache.stop(); } catch (e) { /* ignore */ }
+  // 关闭本地资源缓存服务
+  try { assetCache.stop(); } catch (e) { /* ignore */ }
+  try { battlePrefetch.stop(); } catch (e) { /* ignore */ }
+  try { memoryTrim.stop(); } catch (e) { /* ignore */ }
   // 停止调试日志并落盘
-  try { debugConsole.stop(); } catch (e) { /* ignore */ }
+  try { debugCenter.stop(); } catch (e) { /* ignore */ }
+  stopBlankWatch();
+  // 停止音量服务
+  try { audioVolume.stop(); } catch (e) { /* ignore */ }
 
 
 
@@ -5084,6 +6945,24 @@ app.on('before-quit', () => {
       log('[capture] 已启动商城特惠导出子进程');
     } catch (e) {
       log('[capture] 启动商城特惠导出子进程失败: ' + e.message, 'WARN');
+    }
+  }
+  // [彩旗献礼抓包] caiqi：解析纪念商店商品 + 忍者技能 + 图片，导出 JSON
+  else if (CAPTURE_MODE === 'caiqi') {
+    try {
+      spawn(process.execPath, _spawnAppArgs.concat(['--export-caiqi', String(process.pid)]), { detached: true, stdio: 'ignore' }).unref();
+      log('[capture] 已启动彩旗献礼导出子进程');
+    } catch (e) {
+      log('[capture] 启动彩旗献礼导出子进程失败: ' + e.message, 'WARN');
+    }
+  }
+  // [战场的召唤抓包] battlefield：解析两阵营兑换商品 + 图片，导出 JSON
+  else if (CAPTURE_MODE === 'battlefield') {
+    try {
+      spawn(process.execPath, _spawnAppArgs.concat(['--export-battlefield', String(process.pid)]), { detached: true, stdio: 'ignore' }).unref();
+      log('[capture] 已启动战场的召唤导出子进程');
+    } catch (e) {
+      log('[capture] 启动战场的召唤导出子进程失败: ' + e.message, 'WARN');
     }
   }
   saveConfig();

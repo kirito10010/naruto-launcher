@@ -86,3 +86,12 @@ _*.png
 _*.jpg
 _*.json
 
+
+# 本地素材与分析数据（不随仓库/安装包分发）
+data/
+
+# 第三方 SWF 替换残留（产品不加载补丁，禁止入库）
+resources/mods/**/*.swf
+
+# 本地回归 harness（含本地路径与历史标记，不公开）
+tools/regression-steady-launcher.js

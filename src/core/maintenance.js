@@ -1,0 +1,344 @@
+'use strict';
+
+// 清理与维护：只读扫描 + 按项删除，不做后台定时任务。
+// 账号分区（已保存账号的 qq-<uin>）永远锁定，不允许通过本模块删除。
+const fs = require('fs');
+const path = require('path');
+const aoyiStore = require('./aoyi-store');
+const { types } = require('util');
+
+const CAPTURE_RE = /^(netlog|http)-.*\.(json|jsonl)$/i;
+const LOG_RE = /\.log$/i;
+const UPDATE_RE = /\.(exe|zip|7z|blockmap)$/i;
+const ELECTRON_DIRS = ['Cache', 'Dictionaries', 'blob_storage', 'Session Storage', 'Service Worker', 'shared_proto_db'];
+
+function toSet(value) {
+  const set = new Set();
+  if (Array.isArray(value) || types.isSet(value)) {
+    for (const item of value) {
+      const qq = String(item || '').replace(/\D/g, '');
+      if (/^\d{5,12}$/.test(qq)) set.add(qq);
+    }
+  }
+  return set;
+}
+
+// 仅受信主进程/内部调用方提供保护信息；缺失、异常、Promise 都不授权删分区。
+function readProtection(opts) {
+  const closed = { trusted: false, saved: new Set() };
+  try {
+    if (opts && opts.getProtection !== undefined && typeof opts.getProtection !== 'function') return closed;
+    const p = opts && typeof opts.getProtection === 'function' ? opts.getProtection() : opts && opts.protection;
+    if (types.isPromise(p)) {
+      p.catch(function () {}); // 异步回调不受支持；既不授权，也不留下未处理拒绝。
+      return closed;
+    }
+    if (!p || p.trusted !== true || (typeof p.then === 'function') ||
+        !(Array.isArray(p.savedQqs) || types.isSet(p.savedQqs))) return closed;
+    return { trusted: true, saved: toSet(p.savedQqs) };
+  } catch (e) { return closed; }
+}
+
+function partitionOwnerQq(name) {
+  const m = /(?:^|[^0-9])(\d{5,12})(?:[^0-9]|$)/.exec(String(name || ''));
+  return m ? m[1] : '';
+}
+
+function statSafe(target) {
+  try { return fs.lstatSync(target); } catch (e) { return null; }
+}
+
+// 递归统计目录大小；不跟随符号链接，单目录异常不阻塞整体扫描。
+function dirSize(dir) {
+  let bytes = 0;
+  let count = 0;
+  const walk = (current) => {
+    let names;
+    try { names = fs.readdirSync(current); } catch (e) { return; }
+    for (const name of names) {
+      const full = path.join(current, name);
+      const st = statSafe(full);
+      if (!st) continue;
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(full);
+      else if (st.isFile()) { bytes += st.size; count++; }
+    }
+  };
+  walk(dir);
+  return { bytes, count };
+}
+
+function fileSize(file) {
+  const st = statSafe(file);
+  return st && st.isFile() ? st.size : 0;
+}
+
+function forceRemove(target) {
+  const st = statSafe(target);
+  if (!st) return true;
+  try {
+    if (st.isDirectory()) {
+      let names = [];
+      try { names = fs.readdirSync(target); } catch (e) { return false; }
+      let ok = true;
+      for (const name of names) {
+        if (!forceRemove(path.join(target, name))) ok = false;
+      }
+      try { fs.rmdirSync(target); } catch (e) { ok = false; }
+      return ok;
+    }
+    try { fs.chmodSync(target, 0x1b6); } catch (e) { /* ignore */ }
+    fs.unlinkSync(target);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function clearFile(file) {
+  try { fs.unlinkSync(file); return true; } catch (e) { /* 可能被日志句柄占用 */ }
+  try { fs.truncateSync(file, 0); return true; } catch (e) { return false; }
+}
+
+function listFiles(dir, re) {
+  const out = [];
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { return out; }
+  for (const name of names) {
+    if (re && !re.test(name)) continue;
+    const full = path.join(dir, name);
+    const st = statSafe(full);
+    if (st && st.isFile()) out.push({ path: full, name, size: st.size, mtime: st.mtimeMs });
+  }
+  return out;
+}
+
+function listDirs(dir, re) {
+  const out = [];
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { return out; }
+  for (const name of names) {
+    if (re && !re.test(name)) continue;
+    const full = path.join(dir, name);
+    const st = statSafe(full);
+    if (st && st.isDirectory() && !st.isSymbolicLink()) out.push({ path: full, name, mtime: st.mtimeMs });
+  }
+  return out;
+}
+
+function expiredLocalStorageEntries(userData, retainDays) {
+  const dir = path.join(userData, 'Local Storage');
+  const cutoff = Date.now() - retainDays * 24 * 60 * 60 * 1000;
+  const out = [];
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { return out; }
+  for (const name of names) {
+    const full = path.join(dir, name);
+    const st = statSafe(full);
+    if (!st) continue;
+    if (st.mtimeMs >= cutoff) continue;
+    const size = st.isDirectory() ? dirSize(full) : { bytes: st.size, count: 1 };
+    out.push({ path: full, name, bytes: size.bytes, count: size.count });
+  }
+  return out;
+}
+
+function makeItem(id, label, desc, bytes, count, extra) {
+  return Object.assign({
+    id: id,
+    label: label,
+    desc: desc,
+    bytes: bytes,
+    count: count,
+    locked: false,
+    confirm: false
+  }, extra || {});
+}
+
+async function scan(opts) {
+  const userData = opts && opts.userData ? opts.userData : '';
+  if (!userData) return [];
+  const items = [];
+
+  // 抓包缓存
+  const captures = listFiles(path.join(userData, 'captures'), CAPTURE_RE);
+  items.push(makeItem('captures', '抓包缓存',
+    'netlog / http jsonl，抓包产生的原始记录',
+    captures.reduce((s, f) => s + f.size, 0), captures.length));
+
+  // 日志
+  const logs = listFiles(userData, LOG_RE);
+  items.push(makeItem('logs', '运行日志',
+    'launcher.log 与导出错误日志',
+    logs.reduce((s, f) => s + f.size, 0), logs.length));
+
+  // Electron 缓存（不包含 GPUCache / Code Cache）
+  let eBytes = 0;
+  let eCount = 0;
+  for (const name of ELECTRON_DIRS) {
+    const dir = path.join(userData, name);
+    const st = statSafe(dir);
+    if (!st || !st.isDirectory()) continue;
+    const size = dirSize(dir);
+    eBytes += size.bytes;
+    eCount += size.count;
+  }
+  const lsExpired = expiredLocalStorageEntries(userData, 30);
+  eBytes += lsExpired.reduce((s, f) => s + f.bytes, 0);
+  eCount += lsExpired.reduce((s, f) => s + f.count, 0);
+  items.push(makeItem('electron-cache', 'Electron 缓存',
+    'Cache / Session Storage / 过期 Local Storage（保留 GPU/Code Cache）',
+    eBytes, eCount));
+
+  // 资源 / 配置缓存
+  const resSize = dirSize(path.join(userData, 'res-cache'));
+  items.push(makeItem('res-cache', '游戏资源缓存',
+    'res-cache：删除后重新进入游戏会自动下载',
+    resSize.bytes, resSize.count));
+
+  const cfgSize = dirSize(path.join(userData, 'cfg-cache'));
+  items.push(makeItem('cfg-cache', '配置表缓存',
+    'cfg-cache：导出时解压的配置表，删除后下次重新下载',
+    cfgSize.bytes, cfgSize.count));
+
+  // 奥义视频备份（不动当前 videos 与 manifest.json）
+  const aoyiRoot = path.join(userData, 'aoyi');
+  const aoyiBackups = aoyiStore.scanBackups(aoyiRoot);
+  items.push(makeItem('aoyi-backups', '奥义视频备份',
+    aoyiBackups.locked ? aoyiBackups.error : '仅清理已提交事务残留（当前视频不受影响）',
+    aoyiBackups.bytes, aoyiBackups.count, { locked: aoyiBackups.locked }));
+
+  // 更新临时文件
+  let uBytes = 0;
+  let uCount = 0;
+  const pendingFiles = listFiles(path.join(userData, 'pending'), UPDATE_RE);
+  for (const f of pendingFiles) { uBytes += f.size; uCount++; }
+  const rootUpdate = listFiles(userData, /\.(exe|blockmap)$/i);
+  for (const f of rootUpdate) { uBytes += f.size; uCount++; }
+  items.push(makeItem('update-temp', '更新临时文件',
+    'pending 安装包与残留 exe/blockmap',
+    uBytes, uCount));
+
+  // 会话分区：逐项列出，已保存账号的分区锁定
+  const partitions = listDirs(path.join(userData, 'Partitions'));
+  for (const entry of partitions) {
+    const owner = partitionOwnerQq(entry.name);
+    const protection = readProtection(opts);
+    const locked = !protection.trusted || !!(owner && protection.saved.has(owner));
+    const size = dirSize(entry.path);
+    items.push(makeItem('partition:' + entry.name,
+      '会话分区 ' + entry.name,
+      !protection.trusted ? '账号集合不可信，分区保留' :
+        locked ? '账号登录态，保留' : '未使用的会话分区（默认不勾选）',
+      size.bytes, size.count,
+      { locked: locked, confirm: !locked }));
+  }
+
+  return items;
+}
+
+function runOne(id, userData, opts) {
+  if (id.indexOf('partition:') === 0) {
+    const name = id.slice('partition:'.length);
+    if (!name || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('..') >= 0) {
+      return { id: id, ok: false, error: '非法分区名' };
+    }
+    const owner = partitionOwnerQq(name);
+    const protection = readProtection(opts);
+    if (!protection.trusted || (owner && protection.saved.has(owner))) {
+      return { id: id, ok: false, locked: true,
+        error: protection.trusted ? '账号登录态，保留' : '账号集合不可信，分区保留' };
+    }
+    const target = path.join(userData, 'Partitions', name);
+    if (!fs.existsSync(target)) return { id: id, ok: false, error: '目录不存在' };
+    const before = dirSize(target);
+    const latest = readProtection(opts);
+    if (!latest.trusted || (owner && latest.saved.has(owner))) {
+      return { id: id, ok: false, locked: true,
+        error: latest.trusted ? '账号登录态，保留' : '账号集合不可信，分区保留' };
+    }
+    const ok = forceRemove(target);
+    return { id: id, ok: ok, bytes: before.bytes, count: before.count, error: ok ? '' : '删除失败（可能正在使用）' };
+  }
+
+  if (id === 'captures') {
+    const files = listFiles(path.join(userData, 'captures'), CAPTURE_RE);
+    let bytes = 0;
+    let removed = 0;
+    for (const f of files) {
+      if (forceRemove(f.path)) { bytes += f.size; removed++; }
+    }
+    return { id: id, ok: removed === files.length, bytes: bytes, count: removed, error: removed === files.length ? '' : '部分文件被占用' };
+  }
+
+  if (id === 'logs') {
+    const files = listFiles(userData, LOG_RE);
+    let bytes = 0;
+    let removed = 0;
+    for (const f of files) {
+      if (clearFile(f.path)) { bytes += f.size; removed++; }
+    }
+    return { id: id, ok: removed === files.length, bytes: bytes, count: removed, error: removed === files.length ? '' : '部分日志被占用' };
+  }
+
+  if (id === 'electron-cache') {
+    let bytes = 0;
+    let count = 0;
+    let ok = true;
+    for (const name of ELECTRON_DIRS) {
+      const dir = path.join(userData, name);
+      const st = statSafe(dir);
+      if (!st || !st.isDirectory()) continue;
+      const size = dirSize(dir);
+      if (forceRemove(dir)) { bytes += size.bytes; count += size.count; } else { ok = false; }
+    }
+    const expired = expiredLocalStorageEntries(userData, 30);
+    for (const entry of expired) {
+      if (forceRemove(entry.path)) { bytes += entry.bytes; count += entry.count; } else { ok = false; }
+    }
+    return { id: id, ok: ok, bytes: bytes, count: count, error: ok ? '' : '部分缓存被占用' };
+  }
+
+  if (id === 'res-cache' || id === 'cfg-cache') {
+    const dir = path.join(userData, id === 'res-cache' ? 'res-cache' : 'cfg-cache');
+    if (!fs.existsSync(dir)) return { id: id, ok: true, bytes: 0, count: 0 };
+    const before = dirSize(dir);
+    const ok = forceRemove(dir);
+    return { id: id, ok: ok, bytes: before.bytes, count: before.count, error: ok ? '' : '删除失败（可能正在使用）' };
+  }
+
+  if (id === 'aoyi-backups') {
+    return aoyiStore.cleanupBackups(path.join(userData, 'aoyi')).then(result => Object.assign({ id }, result));
+  }
+
+  if (id === 'update-temp') {
+    const files = listFiles(path.join(userData, 'pending'), UPDATE_RE)
+      .concat(listFiles(userData, /\.(exe|blockmap)$/i));
+    let bytes = 0;
+    let removed = 0;
+    for (const f of files) {
+      if (forceRemove(f.path)) { bytes += f.size; removed++; }
+    }
+    return { id: id, ok: removed === files.length, bytes: bytes, count: removed, error: removed === files.length ? '' : '部分文件被占用' };
+  }
+
+  return { id: id, ok: false, error: '未知清理项' };
+}
+
+async function run(ids, opts) {
+  const userData = opts && opts.userData ? opts.userData : '';
+  const list = Array.isArray(ids) ? ids : [];
+  const results = [];
+  for (const raw of list) {
+    const id = String(raw || '');
+    if (!id) continue;
+    try {
+      results.push(await runOne(id, userData, opts));
+    } catch (e) {
+      results.push({ id: id, ok: false, error: e.message });
+    }
+  }
+  return results;
+}
+
+module.exports = { scan, run, partitionOwnerQq };

@@ -1,6 +1,6 @@
 {
   "name": "naruto-online-launcher",
-  "version": "2.3.3",
+  "version": "2.5.1",
   "description": "火影忍者Online页游启动器",
   "main": "main.js",
   "scripts": {
@@ -24,12 +24,15 @@
     "appId": "com.example.naruto-launcher",
     "productName": "NarutoOnlineLauncher",
     "directories": {
-      "output": "release-v2.3.3"
+      "output": "release-v2.5.1"
     },
     "icon": "resources/icons/Naruto.png",
     "files": [
       "main.js",
-      "src/**/*"
+      "src/**/*",
+      "README.md",
+      "CHANGELOG.md",
+      "THIRD-PARTY-NOTICES.md"
     ],
     "extraResources": [
       {
@@ -45,8 +48,9 @@
         "to": "icons"
       },
       {
-        "from": "resources/videos/",
-        "to": "videos"
+        "from": "resources/mods/",
+        "to": "mods",
+        "filter": ["**/*", "!**/core.mod.swf"]
       }
     ],
     "win": {

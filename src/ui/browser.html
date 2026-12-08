@@ -2,45 +2,114 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>4399小游戏</title>
+<title>小游戏</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   /* 去掉 Chromium 默认焦点环（跟随系统强调色，会残留成黄框） */
-  button:focus, button:focus-visible { outline: none; }
+  button:focus, button:focus-visible, select:focus { outline:none; }
   :root {
-    --bg1:#ffffff; --bg2:#f0fdfa; --border:#d7ece8; --text:#1e2a37; --accent:#14b8a6;
-    --btnHover:rgba(20,184,166,.10);
+    --bg1:#ffffff; --bg2:#f0fdfa; --border:#d7ece8; --text:#1e2a37; --sub:#7c8794;
+    --accent:#14b8a6; --accent2:#5eead4; --accentText:#ffffff;
+    --accentSoft:rgba(20,184,166,.10); --accentSoft2:rgba(20,184,166,.18);
+    --btnBg:#ffffff; --btnHover:rgba(20,184,166,.10); --separator:#d5e9e5;
+    --panelBg:rgba(255,255,255,.88); --shadowColor:rgba(20,184,166,.16);
     --h:44px;
   }
   html, body { height:100%; overflow:hidden; }
   body {
     display:flex; flex-direction:column;
     font-family:'Microsoft YaHei', sans-serif; color:var(--text);
+    background:var(--bg1);
   }
   .bar {
     height:var(--h); flex:0 0 var(--h);
-    display:flex; align-items:center; justify-content:space-between;
-    padding:0 6px 0 14px;
+    display:flex; align-items:center; gap:6px;
+    padding:0 6px;
     background:linear-gradient(180deg, var(--bg1), var(--bg2));
     border-bottom:1px solid var(--border);
     -webkit-app-region:drag; user-select:none;
   }
-  .bar .ttl { font-size:13.5px; font-weight:600; }
-  .ctrls { display:flex; gap:2px; -webkit-app-region:no-drag; }
+  .nav, .tabs, .nbtn, .tab, .tab-add, .mode, .ctrls { -webkit-app-region:no-drag; }
+  .nav { display:flex; align-items:center; gap:2px; flex:0 0 auto; }
+  .nbtn {
+    width:30px; height:30px; border:none; border-radius:8px; background:transparent;
+    color:var(--text); font-size:16px; line-height:1; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    transition:background .15s, color .15s, opacity .15s;
+  }
+  .nbtn:hover:not(:disabled) { background:var(--btnHover); }
+  .nbtn:disabled { opacity:.32; cursor:default; }
+  .tabs {
+    flex:1; min-width:0; height:32px;
+    display:flex; align-items:flex-end; gap:4px;
+    overflow-x:auto; overflow-y:hidden; padding:0 2px;
+  }
+  .tabs::-webkit-scrollbar { display:none; width:0; height:0; }
+  .tab {
+    flex:0 0 auto; min-width:90px; max-width:180px; height:28px;
+    display:flex; align-items:center; gap:4px;
+    padding:0 4px 0 10px;
+    border:1px solid transparent; border-radius:8px 8px 0 0;
+    background:transparent; color:var(--sub);
+    font-size:12px; cursor:default; user-select:none;
+    transition:background .15s, color .15s, border-color .15s, opacity .15s;
+  }
+  .tab:hover { background:var(--accentSoft); color:var(--text); }
+  .tab.active {
+    background:var(--bg1); color:var(--text);
+    border-color:var(--border); border-bottom-color:var(--bg1);
+  }
+  .tab.dragging { opacity:.45; }
+  .tab-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tab-close {
+    flex:0 0 auto; width:16px; height:16px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-size:12px; color:var(--sub); cursor:pointer;
+  }
+  .tab-close:hover { background:var(--btnHover); color:var(--text); }
+  .tab-add {
+    flex:0 0 auto; width:26px; height:26px; margin-bottom:1px;
+    border:none; border-radius:8px; background:transparent; color:var(--sub);
+    font-size:17px; line-height:1; cursor:pointer;
+  }
+  .tab-add:hover { background:var(--btnHover); color:var(--text); }
+  .mode {
+    flex:0 0 auto; height:26px; max-width:104px;
+    border:1px solid var(--border); border-radius:7px;
+    background:var(--bg1); color:var(--text);
+    font-size:11px; padding:0 4px; cursor:pointer;
+  }
+  .ctrls { display:flex; gap:2px; flex:0 0 auto; }
   .cbtn {
     width:34px; height:30px; border:none; border-radius:8px; background:transparent;
     color:var(--text); font-size:13px; cursor:pointer; transition:background .15s, color .15s;
   }
   .cbtn:hover { background:var(--btnHover); }
   .cbtn.close:hover { background:#ef4444; color:#fff; }
-  .wrap { flex:1; min-height:0; position:relative; }
-  webview { position:absolute; top:0; left:0; width:100%; height:100%; background:#fff; }
+  .wrap { flex:1; min-height:0; position:relative; background:var(--bg1); }
+  webview {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    background:#fff; z-index:1;
+  }
+  webview.hidden { visibility:hidden; pointer-events:none; z-index:0; }
   body.fullscreen .bar { display:none; }
 </style>
 </head>
 <body>
   <div class="bar">
-    <span class="ttl" id="ttl">4399小游戏</span>
+    <div class="nav">
+      <button class="nbtn" id="btnBack" title="后退 (Alt+←)" disabled>&#8249;</button>
+      <button class="nbtn" id="btnForward" title="前进 (Alt+→)" disabled>&#8250;</button>
+      <button class="nbtn" id="btnReload" title="刷新 (F5)">&#8635;</button>
+      <button class="nbtn" id="btnHome" title="回到首页">&#8962;</button>
+    </div>
+    <div class="tabs" id="tabs"></div>
+    <button class="tab-add" id="btnNewTab" title="新标签">+</button>
+    <select class="mode" id="winMode" title="站点打开新窗口时">
+      <option value="follow">跟随网站</option>
+      <option value="tab">新标签</option>
+      <option value="current">当前标签</option>
+    </select>
     <div class="ctrls">
       <button class="cbtn" id="btnMin" title="最小化">&#8211;</button>
       <button class="cbtn" id="btnMax" title="最大化">&#9744;</button>
@@ -52,48 +121,430 @@
   <script>
     const { ipcRenderer } = require('electron');
 
-    // 主题颜色由主进程统一下发（main.js 的 THEMES 是唯一数据源）
+    const wrapEl = document.getElementById('wrap');
+    const tabsEl = document.getElementById('tabs');
+    const winModeEl = document.getElementById('winMode');
+    const btnBack = document.getElementById('btnBack');
+    const btnForward = document.getElementById('btnForward');
+
+    let profile = { id: 'plain', title: '小游戏', home: '', newWindow: 'follow', supportsNewWindowMode: false };
+    let launcherId = 'plain';
+    let newWindowMode = 'follow';
+    let tabs = [];
+    let activeId = null;
+    let tabSeq = 0;
+    let initialized = false;
+    let dragEl = null;
+    let dragMoved = false;
+    let dragStartX = 0;
+
+    function normalizeMode(v) {
+      return (v === 'tab' || v === 'current') ? v : 'follow';
+    }
+
+    function normalizeProfile(p, game) {
+      const base = {
+        id: 'plain',
+        title: (game && game.name) || '小游戏',
+        home: (game && game.url) || '',
+        newWindow: 'follow',
+        supportsNewWindowMode: false
+      };
+      if (!p || typeof p !== 'object') return base;
+      return {
+        id: p.id || base.id,
+        title: p.title || base.title,
+        home: p.home || base.home,
+        newWindow: normalizeMode(p.newWindow || base.newWindow),
+        supportsNewWindowMode: p.supportsNewWindowMode === true
+      };
+    }
+
+    function safeUrl(wv) {
+      try { return wv.getURL() || ''; } catch (e) { return ''; }
+    }
+
+    function fallbackTitle(url) {
+      try {
+        const u = new URL(url);
+        const host = u.hostname.replace(/^www\./i, '');
+        if (/(^|\.)4399\.com$/i.test(host)) return '4399小游戏';
+        return host || profile.title;
+      } catch (e) {
+        return profile.title;
+      }
+    }
+
+    function cleanTitle(t) {
+      return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    }
+
+    function currentTab() {
+      return tabs.find(function (t) { return t.id === activeId; }) || null;
+    }
+
+    function updateDocumentTitle() {
+      const tab = currentTab();
+      const name = tab && tab.title ? tab.title : profile.title;
+      document.title = name === profile.title ? name : (name + ' - ' + profile.title);
+    }
+
+    function updateTabTitle(tab) {
+      if (!tab) return;
+      const el = tabsEl.querySelector('.tab[data-tab-id="' + tab.id + '"]');
+      if (el) {
+        const span = el.querySelector('.tab-title');
+        if (span) span.textContent = tab.title;
+        el.title = tab.title;
+      }
+      if (tab.id === activeId) updateDocumentTitle();
+    }
+
+    function updateActiveTabUI() {
+      Array.prototype.forEach.call(tabsEl.querySelectorAll('.tab'), function (el) {
+        el.classList.toggle('active', el.getAttribute('data-tab-id') === activeId);
+      });
+    }
+
+    function updateNav() {
+      const tab = currentTab();
+      let back = false;
+      let forward = false;
+      if (tab && tab.webview) {
+        try { back = !!tab.webview.canGoBack(); } catch (e) { back = false; }
+        try { forward = !!tab.webview.canGoForward(); } catch (e) { forward = false; }
+      }
+      btnBack.disabled = !back;
+      btnForward.disabled = !forward;
+    }
+
+    function activateTab(id) {
+      const tab = tabs.find(function (t) { return t.id === id; });
+      if (!tab) return;
+      activeId = id;
+      tabs.forEach(function (t) {
+        if (t.webview) t.webview.classList.toggle('hidden', t.id !== id);
+      });
+      updateActiveTabUI();
+      updateNav();
+      updateDocumentTitle();
+      syncGuestState();
+      try { tab.webview.focus(); } catch (e) { /* ignore */ }
+    }
+
+    function syncGuestState() {
+      // 先发布当前 guest，再发布后台 guest；未附加的 guest 等 dom-ready 补发。
+      tabs.slice().sort(function (a, b) {
+        return Number(b.id === activeId) - Number(a.id === activeId);
+      }).forEach(function (tab) {
+        try {
+          const id = tab.webview.getWebContentsId();
+          if (!id) return;
+          const active = tab.id === activeId;
+          ipcRenderer.send('set-tab-priority', { webContentsId: id, active: active });
+          ipcRenderer.send('set-tab-throttle', { webContentsId: id, throttled: !active });
+        } catch (e) { /* guest 尚未就绪 */ }
+      });
+    }
+
+    function renderTabs() {
+      tabsEl.innerHTML = '';
+      tabs.forEach(function (tab) {
+        const el = document.createElement('div');
+        el.className = 'tab' + (tab.id === activeId ? ' active' : '');
+        el.setAttribute('data-tab-id', tab.id);
+        el.draggable = true;
+        el.title = tab.title;
+
+        const title = document.createElement('span');
+        title.className = 'tab-title';
+        title.textContent = tab.title;
+        el.appendChild(title);
+
+        const close = document.createElement('span');
+        close.className = 'tab-close';
+        close.textContent = '\u00d7';
+        close.title = '关闭标签';
+        el.appendChild(close);
+
+        el.addEventListener('click', function (e) {
+          if (e.target === close) return;
+          if (dragMoved) return;
+          activateTab(tab.id);
+        });
+        close.addEventListener('click', function (e) {
+          e.stopPropagation();
+          closeTab(tab.id);
+        });
+        el.addEventListener('auxclick', function (e) {
+          if (e.button === 1) { e.preventDefault(); closeTab(tab.id); }
+        });
+
+        el.addEventListener('dragstart', function (e) {
+          if (e.target === close) { e.preventDefault(); return; }
+          dragEl = el;
+          dragMoved = false;
+          dragStartX = e.clientX || 0;
+          el.classList.add('dragging');
+          try {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', tab.id);
+          } catch (err) { /* ignore */ }
+        });
+        el.addEventListener('dragend', function () {
+          el.classList.remove('dragging');
+          dragEl = null;
+          syncTabOrder();
+          setTimeout(function () { dragMoved = false; }, 60);
+        });
+
+        tabsEl.appendChild(el);
+      });
+    }
+
+    function getDragAfterElement(container, x) {
+      const els = Array.prototype.slice.call(container.querySelectorAll('.tab:not(.dragging)'));
+      let closest = { offset: Number.NEGATIVE_INFINITY, element: null };
+      els.forEach(function (el) {
+        const box = el.getBoundingClientRect();
+        const offset = x - (box.left + box.width / 2);
+        if (offset < 0 && offset > closest.offset) closest = { offset: offset, element: el };
+      });
+      return closest.element;
+    }
+
+    function syncTabOrder() {
+      const order = Array.prototype.map.call(tabsEl.querySelectorAll('.tab'), function (el) {
+        return el.getAttribute('data-tab-id');
+      });
+      tabs.sort(function (a, b) { return order.indexOf(a.id) - order.indexOf(b.id); });
+    }
+
+    function handleNewWindow(tab, url, disposition) {
+      const target = String(url || '');
+      if (!/^https?:\/\//i.test(target)) return;
+      const d = String(disposition || 'default').toLowerCase();
+      let openNew;
+      if (newWindowMode === 'tab') openNew = true;
+      else if (newWindowMode === 'current') openNew = false;
+      else openNew = d !== 'save-to-disk' && d !== 'other';
+      if (openNew) {
+        createTab(target, { activate: d !== 'background-tab' });
+      } else if (tab && tab.webview) {
+        try { tab.webview.loadURL(target); } catch (e) { /* ignore */ }
+      }
+    }
+
+    function bindGuest(tab) {
+      const wv = tab.webview;
+      wv.addEventListener('dom-ready', function () {
+        if (tabs.indexOf(tab) < 0 || tab.webview !== wv) return;
+        syncGuestState();
+      });
+
+      wv.addEventListener('new-window', function (e) {
+        e.preventDefault();
+        handleNewWindow(tab, e.url, e.disposition);
+      });
+
+      wv.addEventListener('page-title-updated', function (e) {
+        const t = cleanTitle(e.title);
+        if (t) {
+          tab.title = t;
+          updateTabTitle(tab);
+        }
+      });
+
+      const onNav = function () {
+        tab.url = safeUrl(wv);
+        if (!tab.title) {
+          tab.title = fallbackTitle(tab.url);
+          updateTabTitle(tab);
+        }
+        updateNav();
+      };
+      wv.addEventListener('did-navigate', onNav);
+      wv.addEventListener('did-navigate-in-page', onNav);
+      wv.addEventListener('did-finish-load', onNav);
+      wv.addEventListener('did-stop-loading', onNav);
+      wv.addEventListener('did-fail-load', function (e) {
+        if (e.isMainFrame && e.errorCode !== -3) {
+          tab.title = '加载失败';
+          updateTabTitle(tab);
+          updateNav();
+        }
+      });
+    }
+
+    function createTab(url, opts) {
+      const target = url || profile.home;
+      if (!target) return null;
+      const id = 't' + (++tabSeq);
+      const wv = document.createElement('webview');
+      wv.setAttribute('plugins', '');
+      wv.setAttribute('allowpopups', '');
+      wv.setAttribute('webpreferences', 'allowRunningInsecureContent=yes,webSecurity=no,nativeWindowOpen=no,backgroundThrottling=no');
+      wv.className = 'hidden';
+      wrapEl.appendChild(wv);
+
+      const tab = {
+        id: id,
+        title: fallbackTitle(target),
+        url: target,
+        webview: wv,
+        loading: false
+      };
+      tabs.push(tab);
+      bindGuest(tab);
+      wv.src = target;
+      renderTabs();
+
+      if (!(opts && opts.activate === false && activeId)) activateTab(id);
+      else { updateActiveTabUI(); syncGuestState(); }
+      return tab;
+    }
+
+    function closeTab(id) {
+      const idx = tabs.findIndex(function (t) { return t.id === id; });
+      if (idx < 0) return;
+      const tab = tabs[idx];
+      try { tab.webview.stop(); } catch (e) { /* ignore */ }
+      try { tab.webview.removeAllListeners(); } catch (e) { /* ignore */ }
+      try { tab.webview.src = 'about:blank'; } catch (e) { /* ignore */ }
+      if (tab.webview.parentNode) tab.webview.parentNode.removeChild(tab.webview);
+      tabs.splice(idx, 1);
+
+      if (!tabs.length) {
+        activeId = null;
+        createTab(profile.home, { activate: true });
+        return;
+      }
+      if (activeId === id) {
+        const next = tabs[Math.min(idx, tabs.length - 1)];
+        activeId = next ? next.id : tabs[0].id;
+      }
+      renderTabs();
+      activateTab(activeId);
+    }
+
+    function reloadActive() {
+      const tab = currentTab();
+      if (!tab || !tab.webview) return;
+      try { tab.webview.reload(); } catch (e) { /* ignore */ }
+    }
+
+    function goHome() {
+      const tab = currentTab();
+      if (!tab || !tab.webview || !profile.home) return;
+      if (safeUrl(tab.webview) === profile.home) {
+        reloadActive();
+        return;
+      }
+      try { tab.webview.loadURL(profile.home); } catch (e) { /* ignore */ }
+    }
+
+    function goBack() {
+      const tab = currentTab();
+      if (!tab || !tab.webview) return;
+      try { if (tab.webview.canGoBack()) tab.webview.goBack(); } catch (e) { /* ignore */ }
+    }
+
+    function goForward() {
+      const tab = currentTab();
+      if (!tab || !tab.webview) return;
+      try { if (tab.webview.canGoForward()) tab.webview.goForward(); } catch (e) { /* ignore */ }
+    }
+
+    tabsEl.addEventListener('dragover', function (e) {
+      if (!dragEl) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'move'; } catch (err) { /* ignore */ }
+      if (Math.abs((e.clientX || 0) - dragStartX) > 4) dragMoved = true;
+      const after = getDragAfterElement(tabsEl, e.clientX);
+      if (after == null) tabsEl.appendChild(dragEl);
+      else tabsEl.insertBefore(dragEl, after);
+    });
+    tabsEl.addEventListener('drop', function (e) { e.preventDefault(); });
+
     function applyTheme(c) {
       if (!c) return;
       const r = document.documentElement.style;
-      r.setProperty('--bg1', c.bg1);
-      r.setProperty('--bg2', c.bg2);
-      r.setProperty('--border', c.border);
-      r.setProperty('--text', c.text);
-      r.setProperty('--accent', c.accent);
-      r.setProperty('--btnHover', c.btnHover);
+      ['bg1', 'bg2', 'border', 'text', 'sub', 'btnBg', 'btnHover', 'separator',
+        'accent', 'accent2', 'accentText', 'accentSoft', 'accentSoft2', 'panelBg', 'shadowColor'
+      ].forEach(function (k) {
+        if (c[k] !== undefined) r.setProperty('--' + k, c[k]);
+      });
     }
+
+    function initWinMode() {
+      if (!winModeEl) return;
+      if (!profile.supportsNewWindowMode) {
+        winModeEl.style.display = 'none';
+        return;
+      }
+      winModeEl.style.display = '';
+      winModeEl.value = newWindowMode;
+      if (winModeEl.options[0]) {
+        winModeEl.options[0].textContent = profile.id === '4399' ? '跟随 4399' : '跟随网站';
+      }
+    }
+
+    ipcRenderer.on('game-info', function (e, data) {
+      if (initialized) return;
+      initialized = true;
+      const game = (data && data.game) || {};
+      profile = normalizeProfile(data && data.launcherProfile, game);
+      launcherId = (data && data.launcherId) || profile.id || 'plain';
+      const prefs = (data && data.launcherPrefs) || {};
+      newWindowMode = normalizeMode(prefs.newWindow || profile.newWindow);
+      initWinMode();
+      document.title = profile.title;
+      createTab(profile.home || game.url, { activate: true });
+    });
+
+    ipcRenderer.on('theme-update', function (e, c) { applyTheme(c); });
+
+    ipcRenderer.on('fullscreen-changed', function (e, on) {
+      document.body.classList.toggle('fullscreen', !!on);
+    });
+
+    ipcRenderer.on('window-state', function (e, s) {
+      const max = !!(s && s.maximized) && !(s && s.fullscreen);
+      const btn = document.getElementById('btnMax');
+      if (btn) btn.title = max ? '还原' : '最大化';
+    });
+
+    ipcRenderer.on('shortcut', function (e, action) {
+      if (!action) return;
+      if (action === 'refresh') reloadActive();
+      else if (action === 'back') goBack();
+      else if (action === 'forward') goForward();
+      else if (action === 'new-tab') createTab(profile.home, { activate: true });
+      else if (action === 'close-tab') { if (activeId) closeTab(activeId); }
+      else if (action.indexOf('switch-tab:') === 0) {
+        const idx = parseInt(action.split(':')[1], 10) - 1;
+        if (tabs[idx]) activateTab(tabs[idx].id);
+      } else if (action === 'escape') {
+        const tab = currentTab();
+        if (tab && tab.webview) { try { tab.webview.stop(); } catch (err) { /* ignore */ } }
+      }
+    });
+
+    btnBack.addEventListener('click', goBack);
+    btnForward.addEventListener('click', goForward);
+    document.getElementById('btnReload').addEventListener('click', reloadActive);
+    document.getElementById('btnHome').addEventListener('click', goHome);
+    document.getElementById('btnNewTab').addEventListener('click', function () {
+      createTab(profile.home, { activate: true });
+    });
 
     document.getElementById('btnMin').onclick = function () { ipcRenderer.send('min-window'); };
     document.getElementById('btnMax').onclick = function () { ipcRenderer.send('max-window'); };
     document.getElementById('btnClose').onclick = function () { ipcRenderer.send('close-window'); };
 
-    ipcRenderer.on('game-info', function (e, data) {
-      document.getElementById('ttl').textContent = (data.game && data.game.name) || '4399小游戏';
-      const url = (data.game && data.game.url) || 'https://www.4399.com/';
-
-      const wv = document.createElement('webview');
-      wv.src = url;
-      wv.setAttribute('plugins', '');
-      wv.setAttribute('webpreferences', 'allowRunningInsecureContent=yes,webSecurity=no,nativeWindowOpen=no,backgroundThrottling=no');
-
-      // 阻止弹窗，在当前 webview 内打开
-      wv.addEventListener('new-window', function (ev) {
-        ev.preventDefault();
-        if (ev.url) wv.loadURL(ev.url);
-      });
-
-      document.getElementById('wrap').appendChild(wv);
-    });
-
-    ipcRenderer.on('theme-update', function (e, c) { applyTheme(c); });
-    ipcRenderer.on('fullscreen-changed', function (e, on) {
-      document.body.classList.toggle('fullscreen', !!on);
-    });
-    ipcRenderer.on('window-state', function (e, s) {
-      var max = !!(s && s.maximized) && !(s && s.fullscreen);
-      var btn = document.getElementById('btnMax');
-      if (btn) btn.title = max ? '还原' : '最大化';
+    winModeEl.addEventListener('change', function () {
+      newWindowMode = normalizeMode(winModeEl.value);
+      try { ipcRenderer.send('set-launcher-pref', launcherId, 'newWindow', newWindowMode); } catch (e) { /* ignore */ }
     });
   </script>
 </body>

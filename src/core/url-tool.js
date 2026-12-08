@@ -12,6 +12,33 @@ const MAX_SHOW_CHARS = 300000;
 let win = null;
 let callbacks = null;
 let hookedSession = null;
+let sender = null;
+let senderIsAlive = null;
+let hookGeneration = 0;
+let contextGeneration = 0;
+
+function hasSender() {
+  try { return !!sender && (!senderIsAlive || senderIsAlive()); } catch (e) { return false; }
+}
+
+function setSender(fn, isAlive) {
+  const next = typeof fn === 'function' ? fn : null;
+  const alive = typeof isAlive === 'function' ? isAlive : null;
+  if (sender === next && senderIsAlive === alive) return;
+  // Replacing/closing the center must invalidate captured callbacks even when
+  // it reopens on the very same session.
+  contextGeneration++;
+  hookSession(null);
+  sender = next;
+  senderIsAlive = alive;
+}
+
+function sendToWin(channel, payload) {
+  if (!hasSender()) return false;
+  try {
+    return sender(channel, payload) !== false;
+  } catch (e) { return false; }
+}
 
 function init(cb) {
   callbacks = cb || {};
@@ -19,18 +46,27 @@ function init(cb) {
 
 // 被动监听当前游戏会话的 HTTP(S) 请求，列出来给用户挑（不改动任何流量）
 function hookSession(ses) {
-  if (!ses || ses === hookedSession) return;
-  if (hookedSession) {
-    try { hookedSession.webRequest.onCompleted(null); } catch (e) { /* ignore */ }
+  const next = hasSender() ? (ses || null) : null;
+  if (next === hookedSession) return;
+  const old = hookedSession;
+  const generation = ++hookGeneration;
+  hookedSession = null;
+  if (old) {
+    try { old.webRequest.onCompleted(null); } catch (e) { /* old callback is already invalid */ }
   }
-  hookedSession = ses;
+  hookedSession = next;
+  sendToWin('url-tool:net-reset');
+  if (!next) return;
+  const owner = sender;
   try {
-    ses.webRequest.onCompleted({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
-      if (!win || win.isDestroyed()) return;
+    next.webRequest.onCompleted({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+      if (generation !== hookGeneration || hookedSession !== next || sender !== owner ||
+          !hasSender() || currentSession() !== next) return;
+      if (!isHttpUrl(details.url)) return;
       const type = details.resourceType;
       if (type === 'image' || type === 'stylesheet' || type === 'font' || type === 'media') return;
       try {
-        win.webContents.send('url-tool:net', {
+        sendToWin('url-tool:net', {
           method: details.method,
           url: details.url,
           status: details.statusCode,
@@ -39,7 +75,12 @@ function hookSession(ses) {
         });
       } catch (e) { /* ignore */ }
     });
-  } catch (e) { hookedSession = null; }
+  } catch (e) {
+    if (generation === hookGeneration) {
+      hookedSession = null;
+      hookGeneration++;
+    }
+  }
 }
 
 function currentSession() {
@@ -54,7 +95,7 @@ function enrichCtx(c, ses) {
     if (!v) return c;
     const qq = String(v).replace(/^o0?/, '');
     const c2 = Object.assign({}, c, { qq: qq });
-    if (win && !win.isDestroyed()) { try { win.webContents.send('url-tool:ctx', c2); } catch (e) {} }
+    // Pure result: publication belongs to the caller's sender/context epoch.
     return c2;
   }).catch(() => c);
 }
@@ -199,30 +240,59 @@ function saveToDesktop(name, bodyBase64) {
 }
 
 /* ---------------- IPC ---------------- */
-ipcMain.handle('url-tool:context', async () => {
+// Only the unified debug parent can exercise these capabilities; never trust a
+// channel name or webContents ID supplied by the iframe.
+function isTrustedEvent(event) {
+  try {
+    return !!(callbacks && typeof callbacks.isDebugSender === 'function' &&
+      callbacks.isDebugSender(event));
+  } catch (e) { return false; }
+}
+function denied() { return { ok: false, error: '网址工具权限不足' }; }
+function isHttpUrl(url) {
+  try {
+    if (typeof url !== 'string') return false;
+    const protocol = new URL(url).protocol;
+    return protocol === 'http:' || protocol === 'https:';
+  } catch (e) { return false; }
+}
+
+ipcMain.handle('url-tool:context', async (event) => {
+  if (!isTrustedEvent(event)) return denied();
   const c = getContext();
   const ses = currentSession();
   hookSession(ses);
-  return enrichCtx(c, ses);
+  const generation = ++contextGeneration;
+  const owner = sender;
+  // The RPC response must stay correlated to the requesting frame generation.
+  const enriched = await enrichCtx(c, ses);
+  if (!isTrustedEvent(event)) return denied();
+  if (generation !== contextGeneration || owner !== sender || currentSession() !== ses) return getContext();
+  return enriched;
 });
 
 ipcMain.handle('url-tool:request', async (event, payload) => {
+  if (!isTrustedEvent(event)) return denied();
   const p = payload || {};
   if (!p.url) return { ok: false, error: 'URL 为空' };
+  if (!isHttpUrl(p.url)) return { ok: false, error: '只允许 HTTP/HTTPS URL' };
   logMsg('[url-tool] ' + (p.method || 'GET') + ' ' + p.url);
   return doRequest(p);
 });
 
 ipcMain.handle('url-tool:save', (event, payload) => {
+  if (!isTrustedEvent(event)) return denied();
   const p = payload || {};
   return saveToDesktop(p.name, p.bodyBase64);
 });
 
 ipcMain.handle('url-tool:copy', (event, text) => {
+  if (!isTrustedEvent(event)) return denied();
   try { clipboard.writeText(String(text || '')); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.on('url-tool:navigate', (event, url) => {
+  if (!isTrustedEvent(event) || !isHttpUrl(url)) return;
   try {
     if (callbacks && callbacks.navigate) callbacks.navigate(url);
   } catch (e) { logMsg('[url-tool] 导航失败: ' + e.message, 'WARN'); }
@@ -248,31 +318,23 @@ function ensureWindow() {
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(renderHtml(getContext())));
   win.webContents.on('did-finish-load', () => {
     if (!win || win.isDestroyed()) return;
-    try { win.webContents.send('url-tool:ctx', getContext()); } catch (e) {}
+    try { sendToWin('url-tool:ctx', getContext()); } catch (e) {}
   });
   win.on('focus', () => {
     if (!win || win.isDestroyed()) return;
-    const c = getContext();
-    const ses = currentSession();
-    hookSession(ses);
-    try { win.webContents.send('url-tool:ctx', c); } catch (e) {}
-    enrichCtx(c, ses).then((c2) => {
-      if (c2 !== c && win && !win.isDestroyed()) { try { win.webContents.send('url-tool:ctx', c2); } catch (e) {} }
-    }).catch(() => {});
+    refreshContext();
   });
   win.on('closed', () => { win = null; });
   return win;
 }
 
 function open() {
+  if (callbacks && typeof callbacks.openCenter === 'function') {
+    try { callbacks.openCenter('url'); } catch (e) { /* ignore */ }
+    return null;
+  }
   const w = ensureWindow();
-  const c = getContext();
-  const ses = currentSession();
-  hookSession(ses);
-  try { w.webContents.send('url-tool:ctx', c); } catch (e) {}
-  enrichCtx(c, ses).then((c2) => {
-    if (c2 !== c && w && !w.isDestroyed()) { try { w.webContents.send('url-tool:ctx', c2); } catch (e) {} }
-  }).catch(() => {});
+  refreshContext();
   if (w.isMinimized()) w.restore();
   w.show();
   w.focus();
@@ -283,25 +345,38 @@ function isOpen() { return !!(win && !win.isDestroyed()); }
 
 // 游戏页跳转时由主进程调用：刷新窗口里的 URL / 账号 / 会话
 function refreshContext() {
-  if (!win || win.isDestroyed()) return;
+  const generation = ++contextGeneration;
+  if (!hasSender()) { hookSession(null); return; }
+  const owner = sender;
   const c = getContext();
   const ses = currentSession();
   hookSession(ses);
-  try { win.webContents.send('url-tool:ctx', c); } catch (e) { /* ignore */ }
+  try { sendToWin('url-tool:ctx', c); } catch (e) { /* ignore */ }
   enrichCtx(c, ses).then((c2) => {
-    if (c2 !== c && win && !win.isDestroyed()) {
-      try { win.webContents.send('url-tool:ctx', c2); } catch (e) { /* ignore */ }
+    if (c2 !== c && generation === contextGeneration && sender === owner &&
+        hasSender() && currentSession() === ses) {
+      try { sendToWin('url-tool:ctx', c2); } catch (e) { /* ignore */ }
     }
   }).catch(() => {});
 }
 
 /* ---------------- 界面 ---------------- */
-function renderHtml(ctx) {
-  const initial = JSON.stringify(ctx || {});
+function renderHtml(ctx, theme) {
+  // ctx is deliberately ignored: external data travels only via postMessage.
+  const t = theme || {};
+  const th = {
+    bg: t.bg || 'linear-gradient(160deg,#d6f5ec 0%,#e6fbf4 100%)',
+    panel: t.panel || 'rgba(255,255,255,0.88)',
+    line: t.border || 'rgba(13,148,136,0.20)',
+    text: t.text || '#1e2a37',
+    dim: t.sub || '#7c8794',
+    accent: t.accent || '#0d9488',
+    accentText: t.accentText || '#ffffff'
+  };
   const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><title>网址调试</title><style>
 *{margin:0;padding:0;box-sizing:border-box}
-:root{--bg:#0b1220;--panel:#111a2b;--line:#1f2a3d;--text:#dbe4f0;--dim:#8b9ab0;--accent:#38bdf8;--ok:#22c55e;--bad:#ef4444}
+:root{--bg:${th.bg};--panel:${th.panel};--line:${th.line};--text:${th.text};--dim:${th.dim};--accent:${th.accent};--accentText:${th.accentText};--ok:#16a34a;--bad:#dc2626}
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Microsoft YaHei',Consolas,sans-serif;font-size:13px}
 body{display:flex;flex-direction:column}
 .head{flex:0 0 auto;padding:10px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
@@ -316,8 +391,8 @@ input:focus,textarea:focus{border-color:var(--accent)}
 input.bad{border-color:var(--bad)}
 button{height:32px;padding:0 14px;cursor:pointer;background:var(--panel)}
 button:hover{border-color:var(--accent);color:var(--accent)}
-button.primary{background:var(--accent);color:#062033;border-color:var(--accent);font-weight:600}
-button.primary:hover{filter:brightness(1.08);color:#062033}
+button.primary{background:var(--accent);color:var(--accentText);border-color:var(--accent);font-weight:600}
+button.primary:hover{filter:brightness(1.06);color:var(--accentText)}
 button:disabled{opacity:.45;cursor:not-allowed}
 #bodyWrap{display:none;padding:0 12px 8px}
 #bodyWrap textarea{width:100%;height:74px;padding:8px 10px;resize:vertical;font-family:Consolas,monospace}
@@ -381,12 +456,24 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <div class="hist"><div class="h">历史（最近 50 条）</div><div id="histList"></div></div>
 
 <script>
-const { ipcRenderer } = require('electron');
 const $ = (id) => document.getElementById(id);
-let CTX = ${initial};
+let CTX = {};
 let LAST = null;
 let NET = [];
 let LAST_CUR = '';
+let GENERATION = 0;
+let NEXT_ID = 0;
+const PENDING = new Map();
+function bridge(action, payload) {
+  if (!GENERATION) return Promise.reject(new Error('网址面板尚未就绪'));
+  return new Promise(function (resolve, reject) {
+    const id = ++NEXT_ID;
+    PENDING.set(id, { action: action, resolve: resolve, reject: reject });
+    parent.postMessage({ type: 'url-tool:action', generation: GENERATION,
+      id: id, action: action, payload: payload }, '*');
+  });
+}
+function reportError(e) { setStatus('操作失败', 'bad', e.message || String(e)); }
 
 function fmtBytes(n) {
   if (n < 1024) return n + ' B';
@@ -402,12 +489,12 @@ function applyCtx(c) {
   const banner = $('banner');
   if (CTX.hasTab) {
     const parts = [];
-    if (CTX.windowTitle) parts.push('窗口：' + esc(CTX.windowTitle));
-    parts.push('账号：<b>' + esc(CTX.qq || '未识别') + '</b>' + (CTX.partition ? '（' + esc(CTX.partition) + '）' : ''));
-    el.innerHTML = parts.join(' · ');
+    if (CTX.windowTitle) parts.push('窗口：' + CTX.windowTitle);
+    parts.push('账号：' + (CTX.qq || '未识别') + (CTX.partition ? '（' + CTX.partition + '）' : ''));
+    el.textContent = parts.join(' · ');
     banner.className = 'banner';
   } else {
-    el.innerHTML = '无活动标签，使用<b>默认会话</b>';
+    el.textContent = '无活动标签，使用默认会话';
     banner.className = 'banner show';
   }
   $('open').disabled = !CTX.hasTab;
@@ -532,10 +619,11 @@ function extOf(mime, url) {
   return mm ? '.' + mm[1].toLowerCase() : '.bin';
 }
 function loadHistory() {
-  try { return JSON.parse(localStorage.getItem('url-tool-history') || '[]'); } catch (e) { return []; }
+  // Opaque sandbox origins cannot use localStorage; retain history in this frame.
+  return HISTORY;
 }
 function saveHistory(list) {
-  try { localStorage.setItem('url-tool-history', JSON.stringify(list.slice(0, 50))); } catch (e) {}
+  HISTORY = list.slice(0, 50);
 }
 function pushHistory(method, url, status) {
   const list = loadHistory();
@@ -576,7 +664,7 @@ async function send() {
   setStatus('请求中…', '', url);
   $('out').textContent = '';
   try {
-    const res = await ipcRenderer.invoke('url-tool:request', {
+    const res = await bridge('request', {
       url: url, method: method, body: body,
       partition: CTX.partition || '',
       contentType: 'application/json'
@@ -592,7 +680,7 @@ async function send() {
 $('send').onclick = send;
 $('refreshCtx').onclick = async function () {
   try {
-    const c = await ipcRenderer.invoke('url-tool:context');
+    const c = await bridge('context');
     applyCtx(c);
     setStatus('已刷新账号上下文', 'ok', CTX.hasTab ? (CTX.qq || '') : '无活动标签');
   } catch (e) { setStatus('刷新失败', 'bad', e.message); }
@@ -603,35 +691,64 @@ $('fill').onclick = function () {
 };
 $('netFilter').oninput = renderNet;
 $('netClear').onclick = function () { NET = []; renderNet(); };
-ipcRenderer.on('url-tool:net', function (e, d) {
-  NET.unshift(d);
-  if (NET.length > 300) NET.length = 300;
-  renderNet();
+window.addEventListener('message', function (e) {
+  if (e.source !== parent) return;
+  const m = e.data || {};
+  if (m.type === 'url-tool:init') {
+    if (GENERATION || !Number.isSafeInteger(m.generation) || m.generation <= 0) return;
+    GENERATION = m.generation;
+    bridge('context').then(applyCtx).catch(reportError);
+    return;
+  }
+  if (!GENERATION || m.generation !== GENERATION) return;
+  if (m.type === 'url-tool:response') {
+    const p = PENDING.get(m.id);
+    if (!p || p.action !== m.action) return;
+    PENDING.delete(m.id);
+    if (m.error) p.reject(new Error(String(m.error)));
+    else p.resolve(m.data);
+    return;
+  }
+  if (m.type === 'url-tool:net') {
+    NET.unshift(m.data);
+    if (NET.length > 300) NET.length = 300;
+    renderNet();
+  } else if (m.type === 'url-tool:net-reset') {
+    NET = [];
+    renderNet();
+  } else if (m.type === 'url-tool:ctx') {
+    applyCtx(m.data);
+  }
 });
 $('clear').onclick = () => { $('url').value = ''; $('body').value = ''; $('out').textContent = ''; setStatus('就绪', ''); $('url').classList.remove('bad'); };
 $('method').onchange = syncBody;
 $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
-$('copyUrl').onclick = () => { ipcRenderer.invoke('url-tool:copy', $('url').value); };
+$('copyUrl').onclick = () => { bridge('copy', $('url').value).catch(reportError); };
 $('copyRes').onclick = () => {
   const t = $('out').textContent;
-  ipcRenderer.invoke('url-tool:copy', t);
-  setStatus('已复制响应到剪贴板', 'ok', $('meta').textContent);
+  bridge('copy', t).then(function (r) {
+    if (r && r.ok) setStatus('已复制响应到剪贴板', 'ok', $('meta').textContent);
+    else reportError(new Error(r && r.error || '复制失败'));
+  }).catch(reportError);
 };
 $('save').onclick = async () => {
   if (!LAST) return;
   const name = 'url-response' + extOf(LAST.mime, LAST.res.finalUrl);
-  const r = await ipcRenderer.invoke('url-tool:save', { name: name, bodyBase64: LAST.res.bodyBase64 });
-  if (r && r.ok) { setStatus('已保存', 'ok', r.path); }
-  else { setStatus('保存失败', 'bad', (r && r.error) || ''); }
+  try {
+    const r = await bridge('save', { name: name, bodyBase64: LAST.res.bodyBase64 });
+    if (r && r.ok) { setStatus('已保存', 'ok', r.path); }
+    else { setStatus('保存失败', 'bad', (r && r.error) || ''); }
+  } catch (e) { reportError(e); }
 };
 $('open').onclick = () => {
   const url = normalizeUrl($('url').value);
   if (!url) return;
-  ipcRenderer.send('url-tool:navigate', url);
+  bridge('navigate', url).catch(reportError);
 };
 
-ipcRenderer.on('url-tool:ctx', (e, c) => applyCtx(c));
 
+
+let HISTORY = [];
 applyCtx(CTX);
 syncBody();
 renderHistory();
@@ -642,4 +759,4 @@ if (CTX.currentUrl) $('url').value = CTX.currentUrl;
   return html;
 }
 
-module.exports = { init, open, isOpen, refreshContext };
+module.exports = { init, open, isOpen, refreshContext, setSender, renderHtml, getContext, hookSession };

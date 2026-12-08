@@ -27,6 +27,7 @@ const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周�
 const CURRENCY = { 1: '点券' };
 
 const ICON_RE = /\/assets\/bag\/item\/(\d+)\.(png|jpg|jpeg|gif|webp)/i;
+const SKILL_ICON_RE = /res\.huoying\.qq\.com\/(NarutoBeta[^/]+)\/assets\/skill\/([^/]*)\/(\d+)\.(png|jpg|jpeg|gif|webp)/i;
 
 // 已确认的物品名称（2026-11-06 抓包与游戏内截屏逐条核对）。
 // 协议里不带名称，这里只是本地种子；新物品会在 shop-item-names.json 里留空待补。
@@ -58,7 +59,12 @@ const NINJA_ID_SEED = {
   20400372: 11006041,   // 宇智波带土[忍界大战] → 头像 head_176_68/11006041.png + 技能 2100604x.png
   20400475: 11016511,   // 神秘面具男[忍者之路] → 头像 head_176_68/11016511.png
   20400352: 11003321,   // 千手柱间[新春]      → 头像 head_176_68/11003321.png
-  20400404: 11002441    // 猿飞日斩[新春]      → 头像 head_176_68/11002441.png
+  20400404: 11002441,   // 猿飞日斩[新春]      → 头像 head_176_68/11002441.png
+  // 形态记录 ID 不一定是 11 开头，下面两条已用 2026-11-10 抓包截图逐技能核对
+  20400321: 11007111,   // 大野木[五影会谈]：尘遁·原界剥离 / 岩石攻击 / 土遁·加重岩 / 土遁·轻重岩 / 老当益壮
+  20400354: 77731501,   // 艾[四代雷影·和服]：义雷沉怒雷斧 / 雷虐水平千代舞 / 雷遁·雷我爆弹 / 雷遁护体 / 协同作战
+  20400383: 11006051,   // 宇智波带土[暴走]：神威·虚空转移 / 神威·下劈 / 木遁·地狱之乱 / 木遁·扦插之术 / 神威·暴走
+  20400323: 11001351    // 我爱罗[西装]：沙瀑大葬 / 沙之盾 / 沙瀑送葬 / 沙之铠 / 气魄感化
 };
 
 const g = (f, n) => { for (const [fn, v] of f) if (fn === n) return v; return undefined; };
@@ -190,7 +196,17 @@ function parseShop(rx) {
     responses.push({ range: parseRange(g(d.fields, 2)), items });
   }
   if (!responses.length) return null;
-  return { responses, last: responses[responses.length - 1] };
+  // 一次打开商城可能有多条 1048608 响应（例如先刷新单个槽位、再返回整页）。
+  // 不能只用最后一条，否则会丢商品；按槽位合并，后到的覆盖先到的。
+  const merged = new Map();
+  for (const r of responses) {
+    for (const it of r.items) {
+      const key = isNum(it.slot) ? 's' + it.slot : 'i' + it.itemId;
+      merged.set(key, it);
+    }
+  }
+  const items = [...merged.values()].sort((a, b) => (a.slot || 0) - (b.slot || 0));
+  return { responses, last: responses[responses.length - 1], items };
 }
 
 // 199458 里的商城特惠活动（拿不到不报错）
@@ -280,8 +296,13 @@ function findSessionJsonl(userData, netlogPath) {
 
 function httpsGetBuffer(url, referer, timeoutMs, depth) {
   const d = depth || 0;
-  return new Promise((resolve) => {
-    let req;
+  let req, response, redirected, finish, settled = false;
+  const pending = new Promise((resolve) => {
+    finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     try {
       req = https.get(url, {
         timeout: timeoutMs || 5000,
@@ -290,23 +311,39 @@ function httpsGetBuffer(url, referer, timeoutMs, depth) {
           Referer: referer || 'https://game.huoying.qq.com/'
         }
       }, (res) => {
+        response = res;
+        if (settled) { res.resume(); return; }
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && d < 2) {
           res.resume();
-          const next = new URL(res.headers.location, url).toString();
-          return httpsGetBuffer(next, referer, timeoutMs, d + 1).then(resolve);
+          try {
+            const next = new URL(res.headers.location, url).toString();
+            redirected = httpsGetBuffer(next, referer, timeoutMs, d + 1);
+            redirected.then(finish);
+          } catch (e) { finish(null); }
+          return;
         }
-        if (res.statusCode !== 200) { res.resume(); return resolve(null); }
+        if (res.statusCode !== 200) { res.resume(); return finish(null); }
         const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => resolve(Buffer.concat(chunks)));
-        res.on('error', () => resolve(null));
+        res.on('data', (c) => { if (!settled) chunks.push(c); });
+        res.on('end', () => finish(Buffer.concat(chunks)));
+        res.on('error', () => finish(null));
+        res.on('aborted', () => finish(null));
       });
     } catch (e) {
-      return resolve(null);
+      return finish(null);
     }
-    req.on('error', () => resolve(null));
-    req.on('timeout', () => { try { req.destroy(); } catch (e) {} resolve(null); });
+    req.on('error', () => finish(null));
+    req.on('timeout', () => { finish(null); try { req.destroy(); } catch (e) {} });
   });
+  // Promise 结果仍是 Buffer/null；旧调用无需传参数或处理取消。
+  pending.cancel = () => {
+    if (settled) return;
+    finish(null);
+    if (redirected) redirected.cancel();
+    try { if (response && response.destroy) response.destroy(); } catch (e) {}
+    try { if (req) req.destroy(); } catch (e) {}
+  };
+  return pending;
 }
 
 // ---------- 配置表（名称 / 说明 / 图标 ID） ----------
@@ -407,7 +444,181 @@ function collectHeadNinjas(jsonlPath) {
   });
 }
 
-// 名字查不到的碎片：用「头像候选 + 技能描述里出现忍者名」打分，剩下的做 1:1 排除
+// 按 label/加载尝试切请求段；只保留头像身份、图标顺序及请求位置，不存 body。
+// 不完整段也必须留下：不能删掉它后让剩余段看起来恰好与商品对齐。
+function collectHoverSegments(jsonlPath) {
+  return new Promise((resolve) => {
+    const sequences = [], contexts = new Map();
+    let incomplete = false, segmentCount = 0, requestCount = 0, order = 0, input, rl, done = false;
+    const finish = (failed) => {
+      if (done) return;
+      done = true; if (failed) incomplete = true;
+      if (rl) rl.close();
+      if (input) input.destroy();
+      resolve({ sequences, incomplete });
+    };
+    const start = (ctx) => {
+      if (sequences.length >= 128) { incomplete = true; return null; }
+      const seq = { label: ctx.label, attempt: ++ctx.attempt, segments: [], invalid: false };
+      ctx.sequence = seq; ctx.current = null; ctx.seen = new Map();
+      sequences.push(seq); return seq;
+    };
+    if (!jsonlPath || !fs.existsSync(jsonlPath)) return finish(false);
+    try {
+      input = fs.createReadStream(jsonlPath, 'utf8');
+      input.on('error', () => finish(true));
+      rl = readline.createInterface({ input });
+    } catch (e) { return finish(true); }
+    rl.on('line', (line) => {
+      if (done || incomplete || !line) return;
+      let record;
+      try { record = JSON.parse(line); } catch (e) { return; }
+      if (!record || !['req', 'attach', 'detach', 'navigate', 'load'].includes(record.type) ||
+          (record.label != null && typeof record.label !== 'string')) return;
+      const label = record.label || '';
+      if (label.length > 128) { incomplete = true; return; }
+      let ctx = contexts.get(label);
+      if (!ctx) {
+        if (contexts.size >= 64) { incomplete = true; return; }
+        ctx = { label, attempt: 0, loader: '', sequence: null, current: null, seen: new Map(), history: new Map() };
+        contexts.set(label, ctx);
+      }
+      if (record.type !== 'req') { start(ctx); ctx.loader = ''; return; }
+      if ((typeof record.id !== 'string' && typeof record.id !== 'number') || record.id === '' ||
+          (typeof record.id === 'number' && !Number.isFinite(record.id))) return;
+      const requestId = String(record.id);
+      if (requestId.length > 128) { incomplete = true; return; }
+      let url;
+      if (typeof record.url !== 'string' || record.url.length > 4096) { incomplete = true; return; }
+      try { url = new URL(record.url); } catch (e) { return; }
+      if (!/^https?:$/.test(url.protocol)) return;
+      const official = url.hostname === 'res.huoying.qq.com';
+      const head = official && /\/assets\/battle\/role\/head_176_68\/(\d+)\.png$/i.exec(url.pathname);
+      const skill = official && /\/assets\/skill\/[^/]*\/(\d+)\.(png|jpg|jpeg|gif|webp)$/i.exec(url.pathname);
+      const boundary = record.resourceType === 'Document' || record.requestType === 'Document' ||
+        (official && /\/(?:entry\.swf|resource\.cfg)$/i.test(url.pathname));
+      if (!head && !skill && !boundary) return; // includes localhost redirect reqs
+      const loader = record.loaderId != null ? String(record.loaderId) :
+        record.attempt != null ? String(record.attempt) : '';
+      if (loader.length > 128) { incomplete = true; return; }
+      if (loader && loader !== ctx.loader) {
+        if (ctx.sequence && ctx.sequence.segments.length) start(ctx);
+        ctx.loader = loader;
+      }
+      const identity = url.origin + url.pathname;
+      const previous = ctx.seen.get(requestId);
+      if (previous && previous.identity === identity) {
+        // 同一次请求的重复日志不计第二次悬停；跨头像段重新出现的旧请求
+        // 不能静默丢弃，否则会掩盖额外/乱序的头像或技能证据。
+        if (!boundary && ctx.sequence && (previous.segment !== ctx.current ||
+            (head && ctx.current && ctx.current.skillIds.length))) ctx.sequence.invalid = true;
+        return;
+      }
+      if (ctx.seen.has(requestId) && ctx.sequence) ctx.sequence.invalid = true;
+      if (++requestCount > 4096) { incomplete = true; return; }
+      if (boundary) start(ctx);
+      else if (!ctx.sequence) start(ctx);
+      if (incomplete) return;
+      const priorAttempt = ctx.history.get(requestId);
+      if (priorAttempt != null && priorAttempt !== ctx.attempt) {
+        ctx.sequence.invalid = true; return; // old in-flight request after reload; never join attempts
+      }
+      ctx.history.set(requestId, ctx.attempt);
+      ctx.seen.set(requestId, { identity, segment: ctx.current });
+      if (boundary) return;
+      if (head) {
+        if (++segmentCount > 256) { incomplete = true; ctx.sequence.invalid = true; return; }
+        ctx.current = { ninja: head[1], skillIds: [], requestId, order: order++ };
+        ctx.sequence.segments.push(ctx.current);
+        ctx.seen.get(requestId).segment = ctx.current;
+      } else if (ctx.current) {
+        if (ctx.current.skillIds.length >= 32) { ctx.sequence.invalid = true; return; }
+        ctx.current.skillIds.push(skill[1]); order++;
+      } else {
+        // Skills before any head are evidence of an incomplete loading attempt.
+        ctx.sequence.invalid = true;
+      }
+    });
+    rl.on('close', () => finish(false));
+    rl.on('error', () => finish(true));
+  });
+}
+
+// 有条件的顺序证据，不是 HTTP 直接提供的物品→忍者关系。
+// 所有段参与整序列校验；仅由可靠映射/图鉴锚点两侧包围且唯一对齐的缺项
+// 才返回本次导出补全。不修改输入 ninjaOf，更不接触持久映射。
+function resolveNinjasByHover(ctx) {
+  const { fragIds, ninjaOf, reliableIds, capture, ninjaSkills, skills } = ctx;
+  const assigned = new Map(), notes = [];
+  const missing = fragIds.filter(id => {
+    const info = ninjaOf.get(id);
+    return !info || !Array.isArray(info.技能列表) || !info.技能列表.length;
+  });
+  if (!missing.length) return { assigned, notes };
+  if (!capture || capture.incomplete || new Set(fragIds).size !== fragIds.length) {
+    notes.push('悬停条件补全拒绝：元数据不完整或商品身份重复'); return { assigned, notes };
+  }
+  const candidates = [];
+  const sameIcons = (list, ids) => list && list.length > 0 && list.length === ids.length &&
+    list.every((block, i) => block.图标ID && String(block.图标ID) === String(ids[i]));
+  for (const seq of capture.sequences || []) {
+    if (!seq.segments.length) continue;
+    const reject = (reason) => notes.push('悬停条件补全拒绝：label=' + seq.label + ' attempt=' + seq.attempt + '；' + reason);
+    const segments = seq.segments;
+    if (seq.invalid || segments.length !== fragIds.length) {
+      reject('加载尝试不完整、额外头像或缺段（不删除不完整段）'); continue;
+    }
+    const ninjaIds = segments.map(seg => String(seg.ninja));
+    if (new Set(ninjaIds).size !== ninjaIds.length ||
+        ninjaIds.some(id => !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0)) {
+      reject('头像身份无效或重复，无法唯一对齐'); continue;
+    }
+    const blocks = segments.map(seg => buildSkillBlocks(ninjaSkills.get(String(seg.ninja)), skills));
+    if (segments.some((seg, i) => !sameIcons(blocks[i], seg.skillIds))) {
+      reject('头像段与配置可见技能图标的数量/顺序不符'); continue;
+    }
+    const anchors = [];
+    let conflict = false;
+    fragIds.forEach((id, i) => {
+      const info = ninjaOf.get(id);
+      if (!info) return;
+      // 连名称评分结果也必须全序列顺序一致，但不将弱推断升级为可靠锚点。
+      if (String(info.忍者ID) !== ninjaIds[i]) { conflict = true; return; }
+      if (reliableIds.has(id) && Array.isArray(info.技能列表) && info.技能列表.length) {
+        const positions = ninjaIds.reduce((out, nid, j) => { if (nid === String(info.忍者ID)) out.push(j); return out; }, []);
+        if (positions.length !== 1 || positions[0] !== i || !sameIcons(info.技能列表, segments[i].skillIds)) conflict = true;
+        else anchors.push(i);
+      }
+    });
+    if (conflict) { reject('已识别商品锚点不唯一、乱序或与配置证据矛盾'); continue; }
+    if (anchors.length < 2) { reject('可靠的双侧锚点不足（名称评分不作可靠锚点）'); continue; }
+    const fills = new Map(), evidence = [];
+    for (const id of missing) {
+      const i = fragIds.indexOf(id);
+      const left = anchors.filter(pos => pos < i).pop(), right = anchors.find(pos => pos > i);
+      if (left == null || right == null) { conflict = true; break; }
+      // 整序列等长 + 每个已识别项顺序一致 + 唯一双侧锚点使 gap 仅有一次对齐；
+      // 仅等长本身绝不触发映射，边界未知项不做排除法。
+      fills.set(id, { ...(ninjaOf.get(id) || {}), 忍者ID: Number(ninjaIds[i]), 技能列表: blocks[i] });
+      evidence.push(id + '→' + ninjaIds[i] + '；两侧锚点 ' + fragIds[left] + '→' + ninjaIds[left] +
+        ' / ' + fragIds[right] + '→' + ninjaIds[right]);
+    }
+    if (conflict) { reject('未知项没有可靠双侧锚点包围'); continue; }
+    candidates.push({ fills, seq, evidence });
+  }
+  if (candidates.length !== 1) {
+    notes.push('悬停条件补全拒绝：可解释的 label/attempt 对齐数=' + candidates.length + '，必须唯一');
+    return { assigned, notes };
+  }
+  const candidate = candidates[0];
+  for (const [id, info] of candidate.fills) assigned.set(id, info);
+  notes.push('悬停条件顺序补全：label=' + candidate.seq.label + ' attempt=' + candidate.seq.attempt +
+    '；完整配置段与全序列唯一有序锚点一致；' + candidate.evidence.join('；') +
+    '；以连续按商品顺序悬停为条件，非 HTTP 直接物品映射，非绝对关系；仅本次导出，不持久化');
+  return { assigned, notes };
+}
+
+// 名字查不到的碎片：用「头像候选 + 技能描述里出现忍者名」打分，不做 1:1 排除
 function autoResolveNinjas(unresolved, heads, ninjaSkills, skills) {
   const assigned = new Map();
   const notes = [];
@@ -445,15 +656,11 @@ function autoResolveNinjas(unresolved, heads, ninjaSkills, skills) {
       notes.push(s.item + '→' + s.ninja + '（技能描述里出现名字 ' + s.n + ' 次）');
     }
   }
-  // 1:1 排除
-  const usedNinja = new Set([...assigned.values(), ...heads.filter((h) => !cands.includes(h))]);
+  // 不再用「1:1 排除法」兜底：同名形态（如 [五影会谈] 同时有手鞠/大野木）很容易错配，
+  // 错配后还会写进缓存长期生效。剩余项只记录，不猜。
   const leftItems = unresolved.filter((f) => !assigned.has(f.id));
-  const leftHeads = cands.filter((h) => !usedNinja.has(h));
-  if (leftItems.length === 1 && leftHeads.length === 1) {
-    assigned.set(leftItems[0].id, leftHeads[0]);
-    notes.push(leftItems[0].id + '→' + leftHeads[0] + '（排除法：只剩这一个候选）');
-  } else if (leftItems.length && leftHeads.length) {
-    notes.push('未能确定：' + leftItems.map((f) => f.id).join(',') + ' 候选 ' + leftHeads.join(','));
+  if (leftItems.length) {
+    notes.push('未能确定：' + leftItems.map((f) => f.id).join(','));
   }
   return { assigned, notes };
 }
@@ -572,7 +779,7 @@ async function loadRewards(userData, dirs, hints) {
   return { map, dir: r.dir, from: map.size ? r.from : 'fail' };
 }
 
-function buildDrops(rewardId, rewardMap) {
+function buildDrops(rewardId, rewardMap, commonMap) {
   const key = String(rewardId || '');
   if (!key || key === '0') return null;
   const list = rewardMap.get(key);
@@ -580,7 +787,10 @@ function buildDrops(rewardId, rewardMap) {
   const fixed = [];
   const random = [];
   for (const x of list) {
-    const entry = { 名称: x.name, 数量: x.num, 物品ID: x.itemId };
+    // 掉落表的 name 是旧展示名（改名后不同步）；客户端悬浮提示用的是物品表名称，优先取物品表
+    const c = commonMap && commonMap.get(String(x.itemId));
+    const name = (c && c.name) ? c.name : x.name;
+    const entry = { 名称: name, 数量: x.num, 物品ID: x.itemId };
     (x.sure ? fixed : random).push(entry);
   }
   if (!fixed.length && !random.length) return null;
@@ -743,6 +953,8 @@ function parseSkills(text, stateWords) {
       mp: Number(xmlCell(r, 'mp')) || 0,
       displayType: Number(xmlCell(r, 'displayType')) || 0,
       showIcon: Number(xmlCell(r, 'showIcon')) || 0,
+      iconId: Number(xmlCell(r, 'iconId')) || 0,
+      resId: Number(xmlCell(r, 'resId')) || 0,
       desc: h.plain,          // 纯文本，保持旧语义
       descMarked: h.marked,   // 带【】的版本
       highlights: h.highlights
@@ -827,10 +1039,14 @@ function resolveNinjaIds(ninjaBuf, name) {
         if (c < 0x30 || c > 0x39) { ok = false; break; }
         id += String.fromCharCode(c);
       }
-      if (!ok || id.slice(0, 2) !== '11') continue;
+      if (!ok) continue;
+      // 图鉴里除了忍者（11... / 777... / 181... / 162... 形态），还有技能（20/21）和效果（40）记录；
+      // 把非忍者前缀排除，保留非 11 开头的形态记录。
+      const prefix = id.slice(0, 2);
+      if (prefix === '20' || prefix === '21' || prefix === '40') continue;
       if (sufBuf) {
         const seg = ninjaBuf.slice(j, Math.min(ninjaBuf.length, j + 900));
-        if (seg.indexOf(sufBuf) < 0) break;   // 这条记录不是该形态，换下一个命中点
+        if (seg.indexOf(sufBuf) < 0) continue;   // 这条记录不是该形态，继续找更早的记录
       }
       if (!cands.some((c) => c.id === id)) cands.push({ id, dist: idx - j });
       break;
@@ -857,8 +1073,14 @@ function slotOfDisplayType(dt) {
   return '被动';
 }
 
-function skillEntry(s, slot) {
-  const out = { 槽位: slot, 名称: s.name };
+function skillEntry(sid, s, slot) {
+  const skillId = Number(sid);
+  const out = {
+    技能ID: skillId,
+    槽位: slot,
+    名称: s.name,
+    图标ID: s.iconId || skillId   // 图标 ID 来自 SkillCFG.iconId，常与技能 ID 不同
+  };
   if (slot === '奥义') {
     out.冷却 = s.cd;
     out.进场冷却 = s.enterCd;
@@ -880,13 +1102,22 @@ function buildSkillBlocks(ns, skills) {
     const s = skills.get(String(sid));
     if (!s || !s.name || used.has(s.name)) return;
     used.add(s.name);
-    list.push(skillEntry(s, forcedSlot || slotOfDisplayType(s.displayType)));
+    list.push(skillEntry(sid, s, forcedSlot || slotOfDisplayType(s.displayType)));
   };
 
-  const firstOf = (arr) => (arr || []).find((id) => skills.get(String(id)));
-  const mainSkill = firstOf(ns.specials);
+  // 普攻/奥义在 NinjaSkillCFG 里常有一组同名技能：showIcon=0 是基础技能，
+  // showIcon=1 才是游戏浮窗展示（以及请求图标）的那条。优先取 showIcon=1。
+  const firstVisible = (arr) => {
+    const list = (arr || []).filter((id) => {
+      const s = skills.get(String(id));
+      return s && s.name;
+    });
+    return list.find((id) => skills.get(String(id)).showIcon === 1) ||
+      list.find((id) => skills.get(String(id)).showIcon !== 0) || list[0];
+  };
+  const mainSkill = firstVisible(ns.specials);
   if (mainSkill) add(mainSkill, '奥义');
-  const normalSkill = firstOf(ns.normals);
+  const normalSkill = firstVisible(ns.normals);
   if (normalSkill) add(normalSkill, '普攻');
 
   for (const sid of (ns.skills || [])) {
@@ -960,6 +1191,78 @@ async function loadBeastFragments(userData, dirs, hints) {
     hints && hints['config/throughTheBeast/SummonBeastFragmentCFG.cfg']);
   if (!r.buf) return { map: new Map(), from: 'fail' };
   const map = parseBeastFragments(r.buf);
+  return { map, from: map.size ? r.from : 'fail' };
+}
+
+// ---------- 时装碎片（239xxxxx） ----------
+// FashionItemCFG.cfg 是私有二进制：行以 0x0A 分隔，字符串直接 UTF-8。
+// gainDesc 字段在不同类型下可能是空串或二进制，不做完整结构解析，只按稳定特征取：
+//   行末 8 位 ID / “XXX”碎片 / 集齐N个碎片可合成…）说明
+// 注意：字段顺序是 type→name→…→id，序列化后某行的行末 ID 对应的是**下一行**的名称，
+// 必须缓存 ID 再与下一行配对；同行直接配对会整体错位一条。禁止用「时装 ID + 400」推算。
+const FASHION_ITEM_REL = 'config/bag/conf/FashionItemCFG.cfg';
+
+function parseFashionItems(buf) {
+  const map = new Map();
+  if (!buf || !buf.length) return map;
+  const text = buf.toString('utf8');
+  // FashionItemCFG 的记录布局是「ID 在上一行行末，名称/说明在下一行」：
+  // 行末 8 位 ID 对应的是**下一行**的“…”碎片名称。不能把同一行的 ID 和名称直接配对。
+  let pendingId = null;
+  for (const row of text.split('\n')) {
+    const nm = /[\u201c]([^\u201d]{1,30})[\u201d]\s*碎片/.exec(row);
+    const dm = /集齐\d+个碎片可合成[\s\S]*?）/.exec(row);
+    if (pendingId && (nm || dm)) {
+      map.set(pendingId, {
+        name: nm ? '\u201c' + nm[1] + '\u201d碎片' : '',
+        desc: dm ? dm[0] : ''
+      });
+    }
+    const idm = /(\d{8})\s*$/.exec(row);
+    if (idm && idm[1].indexOf('239') === 0) pendingId = idm[1];
+  }
+  return map;
+}
+
+async function loadFashionItems(userData, dirs, hints) {
+  const r = await fetchFromDirs(userData, dirs, FASHION_ITEM_REL, 20000,
+    hints && hints[FASHION_ITEM_REL]);
+  if (!r.buf) return { map: new Map(), from: 'fail' };
+  const map = parseFashionItems(r.buf);
+  return { map, from: map.size ? r.from : 'fail' };
+}
+
+// ---------- 勾玉 / 符石（407xxxxx / 440xxxxx） ----------
+// 名称与属性在 config/archives/item3.pkg：记录头 0x11 + 8 位 ID + 0x0A，
+// 记录内是「属性串」和「N级XX勾玉/符石」两段中文。
+const PROP_ITEM_REL = 'config/archives/item3.pkg';
+
+function parsePropItems(buf) {
+  const map = new Map();
+  if (!buf || !buf.length) return map;
+  const marks = recordStarts(buf);
+  for (let i = 0; i < marks.length; i++) {
+    const at = marks[i];
+    let id = '';
+    for (let k = 1; k <= 8; k++) id += String.fromCharCode(buf[at + k]);
+    if (id.indexOf('407') !== 0 && id.indexOf('440') !== 0) continue;
+    const to = i + 1 < marks.length ? marks[i + 1] : Math.min(buf.length, at + 2000);
+    const raw = buf.slice(at + 9, to).toString('utf8');
+    // 名称以数字开头（如「6级虹之勾玉」），cjkStrings 会丢掉开头的 ASCII 数字，所以直接对原文匹配
+    const nameM = /(\d+)级[\u4e00-\u9fa5A-Za-z·]+?(?:勾玉|符石)/.exec(raw);
+    const descM = /(?:生命|攻击|防御|忍术|抗性|先攻|暴伤|连击)\+\d+(?:[，,](?:生命|攻击|防御|忍术|抗性|先攻|暴伤|连击)\+\d+)*/.exec(raw);
+    const name = nameM ? nameM[0] : '';
+    const desc = descM ? descM[0] : '';
+    if (name || desc) map.set(id, { name, desc });
+  }
+  return map;
+}
+
+async function loadPropItems(userData, dirs, hints) {
+  const r = await fetchFromDirs(userData, dirs, PROP_ITEM_REL, 40000,
+    hints && hints[PROP_ITEM_REL]);
+  if (!r.buf) return { map: new Map(), from: 'fail' };
+  const map = parsePropItems(r.buf);
   return { map, from: map.size ? r.from : 'fail' };
 }
 
@@ -1085,48 +1388,334 @@ async function fetchArchives(userData, dirs, want) {
   return out;
 }
 
-// 从 CDP jsonl 里取出本次商品列表的图标：id → { buf, ext, url }
-// 流式读取，避免全量抓包 jsonl 一次读进内存
-function collectIcons(jsonlPath, idSet) {
+// 只跟踪目标图片；body 只在已知 (label,id) 下保留，不缓存无身份的响应体。
+// req 的官方 URL 决定资源身份，重定向 res 只提供状态/MIME。历史 res-only
+// 官方记录允许在流结束时使用，但后到的 req 始终优先。
+function collectImageResponses(jsonlPath, idSet, skill) {
   return new Promise((resolve) => {
-    const found = new Map();
-    if (!jsonlPath || !fs.existsSync(jsonlPath)) return resolve({ found, missing: [...idSet] });
-
-    const urlById = new Map();
-    const rl = readline.createInterface({ input: fs.createReadStream(jsonlPath, 'utf8') });
-
+    const ids = new Set([...idSet].map(String)), found = new Map(), requests = new Map();
+    const builds = new Set(), dirs = new Set();
+    const maxRequests = Math.min(4096, Math.max(64, ids.size * 16));
+    const maxBody = 4 * 1024 * 1024, maxPending = 16 * 1024 * 1024;
+    let pendingBytes = 0, input, rl, done = false;
+    const dropBody = (state) => {
+      if (state.buf) pendingBytes -= state.buf.length;
+      state.buf = null;
+    };
+    const successful = (state) => state.status >= 200 && state.status < 300 &&
+      (!state.mime || /^image\//i.test(state.mime) || /^application\/octet-stream(?:;|$)/i.test(state.mime));
+    const fallback = (state) => {
+      if (!found.has(state.info.id)) found.set(state.info.id, {
+        buf: null, ext: state.info.ext, url: state.info.url
+      });
+    };
+    const accept = (state, final) => {
+      if (!state.requested && !final) return;
+      fallback(state);
+      if (!state.buf || !successful(state)) return;
+      const previous = found.get(state.info.id);
+      if (!previous.buf) found.set(state.info.id, {
+        buf: state.buf, ext: state.ext, url: state.info.url
+      });
+      dropBody(state);
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      for (const state of requests.values()) accept(state, true);
+      requests.clear(); pendingBytes = 0;
+      if (rl) rl.close();
+      if (input) input.destroy();
+      const result = { found, missing: [...ids].filter(id => !found.has(id) || !found.get(id).buf) };
+      if (skill) { result.builds = [...builds]; result.dirs = [...dirs]; }
+      resolve(result);
+    };
+    const identity = (url) => {
+      let parsed;
+      try { parsed = new URL(url); } catch (e) { return null; }
+      if (!/^https?:$/.test(parsed.protocol) || parsed.hostname !== 'res.huoying.qq.com') return null;
+      const m = (skill ? SKILL_ICON_RE : ICON_RE).exec(skill ? parsed.origin + parsed.pathname : parsed.pathname);
+      if (!m || !/\.(png|jpg|jpeg|gif|webp)$/i.test(parsed.pathname)) return null;
+      const id = skill ? m[3] : m[1];
+      if (!ids.has(id)) return null;
+      return { id, ext: (skill ? m[4] : m[2]).toLowerCase(), url,
+        build: skill ? m[1] : '', dir: skill ? m[2] : '' };
+    };
+    if (!ids.size || !jsonlPath || !fs.existsSync(jsonlPath)) return finish();
+    try {
+      input = fs.createReadStream(jsonlPath, 'utf8');
+      input.on('error', finish);
+      rl = readline.createInterface({ input });
+    } catch (e) { return finish(); }
     rl.on('line', (line) => {
-      if (!line || line.indexOf('bag/item') < 0) return;
+      if (done || !line) return;
       let o;
       try { o = JSON.parse(line); } catch (e) { return; }
-
+      if (!o || (typeof o.id !== 'string' && typeof o.id !== 'number') ||
+          o.id === '' || (typeof o.id === 'number' && !Number.isFinite(o.id)) ||
+          (o.label != null && typeof o.label !== 'string')) return;
+      const key = JSON.stringify([o.label || '', String(o.id)]);
+      let state = requests.get(key);
       if (o.type === 'req' || o.type === 'res') {
-        const m = ICON_RE.exec(o.url || '');
-        if (!m) return;
-        if (!idSet.has(m[1])) return;
-        urlById.set(o.id, { id: m[1], ext: m[2].toLowerCase(), url: o.url });
-        return;
-      }
-
-      if (o.type === 'body' && typeof o.body === 'string' && o.body.length && urlById.has(o.id)) {
-        const info = urlById.get(o.id);
-        if (found.has(info.id)) return;
-        let buf = null;
-        try { buf = Buffer.from(o.body, o.base64 ? 'base64' : 'utf8'); } catch (e) { return; }
-        if (!buf || !buf.length) return;
-        found.set(info.id, { buf, ext: info.ext, url: info.url });
+        const info = identity(o.url);
+        if (o.type === 'req' && !info) {
+          // CDP may emit a second requestWillBeSent for a resource-cache redirect.
+          // It is transport continuation, not a new image identity.
+          let local;
+          try { local = new URL(o.url); } catch (e) { /* not a URL */ }
+          if (state && local && /^https?:$/.test(local.protocol) &&
+              ['127.0.0.1', 'localhost', '[::1]'].includes(local.hostname)) return;
+          // A reused request id now belongs to another resource.
+          if (state) { dropBody(state); requests.delete(key); }
+          return;
+        }
+        if (!state && !info) return;
+        const replace = !state || (o.type === 'req' && (state.info.url !== info.url ||
+          (state.requested && state.status != null && !successful(state))));
+        if (replace) {
+          if (state) dropBody(state);
+          else if (requests.size >= maxRequests) {
+            const oldest = requests.keys().next().value;
+            dropBody(requests.get(oldest)); requests.delete(oldest);
+          }
+          state = { info, requested: false, status: null, mime: '', buf: null, ext: '' };
+          requests.set(key, state);
+        }
+        if (o.type === 'req') {
+          state.info = info; state.requested = true; fallback(state);
+        } else {
+          // Same-key localhost res is valid transport metadata, not a resource ID.
+          state.status = typeof o.status === 'number' ? o.status : null;
+          state.mime = typeof o.mime === 'string' ? o.mime.trim() : '';
+          if (!successful(state)) dropBody(state);
+        }
+        const resource = state.info;
+        if (skill) {
+          if (builds.size < 64) builds.add(resource.build);
+          if (dirs.size < 64) dirs.add(resource.dir);
+        }
+        accept(state, false);
+      } else if (o.type === 'body' && state) {
+        if (state.status != null && !successful(state)) return;
+        if (typeof o.body !== 'string' || !o.body.length || o.body.length > Math.ceil(maxBody * 4 / 3) + 4) return;
+        let buf;
+        try {
+          if (o.base64 && !/^[A-Za-z0-9+/]*={0,2}$/.test(o.body)) return;
+          buf = Buffer.from(o.body, o.base64 ? 'base64' : 'latin1');
+        } catch (e) { return; }
+        const ext = imageExtOf(buf);
+        if (!ext || buf.length > maxBody ||
+            (ext === 'png' && !buf.slice(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) ||
+            (ext === 'gif' && !/^GIF8[79]a$/.test(buf.slice(0, 6).toString('latin1'))) ||
+            (ext === 'jpg' && buf[2] !== 0xFF)) return;
+        dropBody(state);
+        if (pendingBytes + buf.length > maxPending) return;
+        state.buf = buf; state.ext = ext; pendingBytes += buf.length;
+        accept(state, false);
       }
     });
-
-    rl.on('close', () => {
-      // 只抓到 URL、没拿到响应体的，留给后续下载
-      for (const info of urlById.values()) {
-        if (!found.has(info.id)) found.set(info.id, { buf: null, ext: info.ext, url: info.url });
-      }
-      resolve({ found, missing: [...idSet].filter((id) => !found.has(String(id))) });
-    });
-    rl.on('error', () => resolve({ found, missing: [...idSet] }));
+    rl.on('close', finish);
+    rl.on('error', finish);
   });
+}
+
+// 从 CDP jsonl 取商品图标，未拿到有效响应体的 found 条目仍带 URL，供补下载。
+function collectIcons(jsonlPath, idSet) {
+  return collectImageResponses(jsonlPath, idSet, false);
+}
+
+// idSet 是 SkillCFG.iconId（不一定是技能 ID）；保留 builds/dirs 补图接口。
+function collectSkillIcons(jsonlPath, idSet) {
+  return collectImageResponses(jsonlPath, idSet, true);
+}
+
+// 技能图标兜底：客户端可能从旧资源版本的缓存里取图标，本次抓包不会发出请求。
+// 这时按「资源版本 + assets/skill/<目录>/<iconId>.png」逐个探测，命中后记住 URL，
+// 下次导出直接复用（userData/shop-skill-icon-builds.json）。
+const SKILL_ICON_CACHE_FILE = 'shop-skill-icon-builds.json';
+
+function imageExtOf(buf) {
+  if (!buf || buf.length < 12) return '';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'png';
+  if (buf[0] === 0xFF && buf[1] === 0xD8) return 'jpg';
+  if (buf.slice(0, 3).toString('latin1') === 'GIF') return 'gif';
+  if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') return 'webp';
+  return '';
+}
+
+function readJsonSafe(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
+}
+
+function buildRank(build) {
+  const m = /NarutoBeta(\d+)\.(\d+)Build(\d+)/.exec(build || '');
+  return m ? (Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3])) : 0;
+}
+
+const SKILL_ICON_FAILURE_TTL = 30000;
+const skillIconFailures = new Map();  // 完整 URL 包含 build；临时失败不能永久屏蔽该版本。
+
+function trySkillIconUrl(url) {
+  const now = Date.now();
+  for (const [key, until] of skillIconFailures) if (until <= now) skillIconFailures.delete(key);
+  if (skillIconFailures.has(url)) {
+    const skipped = Promise.resolve(null);
+    skipped.cancel = () => {};
+    return skipped;
+  }
+  let cancelled = false, settled = false;
+  const request = httpsGetBuffer(url, 'https://game.huoying.qq.com/', 6000);
+  // socket timeout 会被持续到达的数据重置；补图另加绝对请求时限。
+  const timer = setTimeout(() => request.cancel(), 6000);
+  const pending = request.then((buf) => {
+    settled = true;
+    clearTimeout(timer);
+    const ext = cancelled ? '' : imageExtOf(buf);
+    if (!ext && !cancelled) {
+      if (skillIconFailures.size >= 1024) skillIconFailures.delete(skillIconFailures.keys().next().value);
+      skillIconFailures.set(url, Date.now() + SKILL_ICON_FAILURE_TTL);
+    }
+    return ext ? { buf, ext, url } : null;
+  });
+  pending.cancel = () => {
+    if (settled) return;
+    cancelled = true;
+    clearTimeout(timer);
+    request.cancel();
+  };
+  return pending;
+}
+
+// 从本地资源缓存里收集出现过的资源版本目录（不含网络请求，只是读 meta）
+function collectResCacheBuilds(userData, deadline) {
+  const dir = path.join(userData, 'res-cache');
+  const out = new Set();
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (e) { return []; }
+  for (const f of files) {
+    if (deadline && Date.now() >= deadline) break;
+    if (!/\.json$/.test(f)) continue;
+    const m = readJsonSafe(path.join(dir, f), null);
+    if (m && m.build) out.add(m.build);
+  }
+  return [...out];
+}
+
+async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds, capturedDirs, buildDirs, notes, capturedIcons) {
+  if (!missingIds.length) return found;
+  const deadline = Date.now() + 60000;
+  const cacheFile = path.join(userData, SKILL_ICON_CACHE_FILE);
+  const cache = readJsonSafe(cacheFile, {});
+  let dirty = false;
+  const dirs = [];
+  for (const d of [...(capturedDirs || []), '40']) {
+    if (d && dirs.indexOf(d) < 0) dirs.push(d);
+  }
+
+  const current = (capturedBuilds && capturedBuilds[0]) || '';
+  const curRank = buildRank(current);
+  const captured = [...new Set(capturedBuilds || [])].filter(Boolean);
+  const candidates = [];
+  const push = (b) => { if (b && !captured.includes(b) && candidates.indexOf(b) < 0) candidates.push(b); };
+  (buildDirs || []).forEach(push);
+  collectResCacheBuilds(userData, deadline)
+    .sort((a, b) => Math.abs(buildRank(a) - curRank) - Math.abs(buildRank(b) - curRank))
+    .forEach(push);
+
+  const history = candidates.slice(0, 8);  // 捕获版本不被历史候选挤掉。
+  let preferred = '';
+  const states = [];
+  for (const id of [...new Set(missingIds.map(String))]) {
+    if (Date.now() >= deadline) break;
+    if (found.has(id)) continue;
+    const capturedInfo = capturedIcons && capturedIcons.get(id);
+    // 缺响应体的捕获 URL 也纳入同一预算；磁盘缓存只读，绝不先串行联网。
+    if (capturedInfo && capturedInfo.url) {
+      try {
+        const buf = fs.readFileSync(path.join(cfgCacheDir(userData), cacheKey(capturedInfo.url) + '.bin'));
+        const ext = imageExtOf(buf);
+        if (ext) { found.set(id, { buf, ext, url: capturedInfo.url }); continue; }
+      } catch (e) { /* cache miss */ }
+    }
+    const priority = [];
+    const add = (url) => { if (url && !priority.includes(url)) priority.push(url); };
+    if (capturedInfo) add(capturedInfo.url);
+    if (typeof cache[id] === 'string') add(cache[id]);
+    for (const b of captured) for (const d of dirs) add(RES_BASE + b + '/assets/skill/' + d + '/' + id + '.png');
+    states.push({ id, priority, history: null, tried: new Set(), active: 0, done: false });
+  }
+  let expired = false;
+  await new Promise((resolve) => {
+    const active = new Set();
+    let finished = false, cursor = 0;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      for (const task of active) task.pending.cancel();
+      resolve();
+    };
+    const timer = setTimeout(() => { expired = true; finish(); }, Math.max(0, deadline - Date.now()));
+    const nextUrl = (state) => {
+      if (state.done) return '';
+      // 优先 URL 串行，保证已有成功 URL/捕获版本优先于猜测。
+      if (state.priority.length) return state.active ? '' : state.priority.shift();
+      if (!state.history) {
+        if (state.active) return '';
+        const order = preferred && history.includes(preferred) ? [preferred].concat(history.filter(b => b !== preferred)) : history;
+        state.history = [];
+        for (const b of order) for (const d of dirs) {
+          const url = RES_BASE + b + '/assets/skill/' + d + '/' + state.id + '.png';
+          if (!state.tried.has(url)) state.history.push(url);
+        }
+      }
+      const preferredIndex = preferred ? state.history.findIndex(url => url.startsWith(RES_BASE + preferred + '/')) : -1;
+      return preferredIndex >= 0 ? state.history.splice(preferredIndex, 1)[0] : (state.history.shift() || '');
+    };
+    const pump = () => {
+      if (finished) return;
+      if (Date.now() >= deadline) { expired = true; finish(); return; }
+      while (active.size < 3) {
+        let state, url = '';
+        for (let i = 0; i < states.length; i++) {
+          const candidate = states[cursor++ % states.length];
+          url = nextUrl(candidate);
+          if (url) { state = candidate; break; }
+        }
+        if (!url) break;
+        state.tried.add(url);
+        state.active++;
+        const task = { state, pending: trySkillIconUrl(url) };
+        active.add(task);
+        task.pending.then((info) => {
+          active.delete(task);
+          state.active--;
+          if (finished) return;
+          if (state.done) { pump(); return; }
+          if (info) {
+            state.done = true;
+            found.set(state.id, info);
+            cache[state.id] = info.url;
+            dirty = true;
+            const m = SKILL_ICON_RE.exec(info.url);
+            if (m) preferred = m[1];
+            // 只取消该图标尚未命中的请求，不取消其它图标或已完成的赢家。
+            for (const loser of active) if (loser.state === state) loser.pending.cancel();
+          }
+          pump();
+        });
+      }
+      if (!active.size) finish();
+    };
+    pump();
+  });
+  if (dirty) {
+    try { fs.writeFileSync(cacheFile, JSON.stringify(cache, null, 2), 'utf8'); } catch (e) { /* ignore */ }
+  }
+  const missing = missingIds.map(String).filter((id) => !found.has(id));
+  if (missing.length && notes) notes.push('技能图标补图' + (expired ? '达到60秒总预算' : '候选探测结束') +
+    '，未补齐：' + [...new Set(missing)].join(',') + '；保留已成功结果，可稍后重试');
+  return found;
 }
 
 // ---------- 文本宽度（中文按 2 列） ----------
@@ -1162,7 +1751,7 @@ function displayName(itemId, rawName) {
 }
 
 function buildOutput(ctx) {
-  const { activity, range, items, names, resolved, meta, nowSec, rewardMap, ninjaOf } = ctx;
+  const { activity, range, items, names, resolved, meta, nowSec, rewardMap, ninjaOf, common } = ctx;
   const actStart = range ? range.start : (activity ? activity.start : null);
   const actEnd = range ? range.end : (activity ? activity.end : null);
 
@@ -1209,7 +1798,7 @@ function buildOutput(ctx) {
         星期: weekdayOf(x.start),
         图片: icon ? 'images/' + x.itemId + '.' + icon.ext : ''
       };
-      const drops = buildDrops(m.rewardId, rewardMap);
+      const drops = buildDrops(m.rewardId, rewardMap, common);
       if (drops) node.掉落 = drops;
       if (m.need) node.需求碎片 = m.need;
       if (m.attrs) node.属性加成 = m.attrs;
@@ -1234,6 +1823,7 @@ function buildText(ctx, out) {
     (act.持续天数 ? '，共 ' + act.持续天数 + ' 天' : ''));
   L.push('当日窗口：' + (win.开始 ? win.开始 + '（' + win.开始星期 + '）' : '（未取到）') +
     ' ~ ' + (win.结束 ? win.结束 + '（' + win.结束星期 + '）' : '（未取到）'));
+  L.push('（忍者碎片的技能图标见 images/技能_<图标ID>.png）');
   L.push('');
 
   const head = ['序号', '物品ID', '名称', '折扣价', '每日限购', '已购', '图片'];
@@ -1289,7 +1879,8 @@ function buildText(ctx, out) {
           const extra = (s.槽位 === '奥义' && s.冷却 != null)
             ? '（冷却 ' + s.冷却 + ' / 进场 ' + s.进场冷却 + ' / 查克拉 ' + s.查克拉 + '）'
             : '';
-          L.push('     ' + s.槽位 + '：' + s.名称 + extra);
+          L.push('     ' + s.槽位 + '：' + s.名称 + extra +
+            (s.图标 ? '（图标：' + s.图标 + '）' : ''));
           if (txt(s)) L.push('           ' + txt(s));
         }
       }
@@ -1327,14 +1918,17 @@ async function runShopExport(opts) {
   let meta = new Map();           // 物品ID → { name, archiveName, src, desc, rewardId }
   let rewardMap = new Map();      // rewardId → [{itemId,name,num,sure}]
   let ninjaOf = new Map();        // 物品ID → { 忍者ID, 奥义, 普攻, 追打, 被动[] }
+  let skillIcons = new Map();     // 技能图标ID → { buf, ext, url }
+  let skillIconTotal = 0;
   let missingIcons = [];
   let responseCount = 0;
   let jsonl = null;
   let cfgNote = '';
   let buildDirs = [];
+  let hoverNotes = [];
 
   try {
-    netlog = await waitForNetlog(userData, opts && opts.mainPid);
+    netlog = (opts && opts.netlog) || await waitForNetlog(userData, opts && opts.mainPid);
     const stream = extractGameStream(netlog, [CMD_SHOP, CMD_ACTIVITY]);
     stats = stream.stats || null;
 
@@ -1344,24 +1938,51 @@ async function runShopExport(opts) {
     responseCount = shop.responses.length;
     const activity = parseActivity(stream.rx);
     const names = loadNames(userData);
-    const items = shop.last.items;
+    const items = shop.items;
     const itemIds = items.map((x) => String(x.itemId));
     const idSet = new Set(itemIds);
 
-    jsonl = findSessionJsonl(userData, netlog);
+    jsonl = (opts && opts.jsonl) || findSessionJsonl(userData, netlog);
 
     // ---------- 配置表：名称 / 说明 / 图标 ID / 掉落组 ----------
     buildDirs = await resolveBuildDirs(jsonl);
     const dirHints = await resolveDirHints(jsonl);
     let common = new Map();
     let archive = new Map();
+    let fashion = new Map();
+    let propItems = new Map();
     const cfgLog = [];
+    cfgLog.push('商城响应=' + responseCount + '条/合并' + items.length + '件');
     try {
       const got = await loadCommonItems(userData, buildDirs, dirHints);
       common = got.map;
       cfgLog.push('物品表=' + (common.size ? common.size + '条/' + got.from : '未取到'));
     } catch (e) {
       cfgLog.push('物品表失败:' + ((e && e.message) || String(e)));
+    }
+
+    // 时装碎片（239xxxxx）：物品表和图鉴里都没有，单独一张表
+    const fashionCands = itemIds.filter((id) => id.indexOf('239') === 0 && !common.has(id));
+    if (fashionCands.length) {
+      try {
+        const got = await loadFashionItems(userData, buildDirs, dirHints);
+        fashion = got.map;
+        cfgLog.push('时装碎片=' + (fashion.size ? fashion.size + '条/' + got.from : '未取到'));
+      } catch (e) {
+        cfgLog.push('时装碎片失败:' + ((e && e.message) || String(e)));
+      }
+    }
+
+    // 勾玉 / 符石（407 / 440）：物品表和图鉴里都没有，名称/属性在 item3.pkg
+    const propCands = itemIds.filter((id) => (id.indexOf('407') === 0 || id.indexOf('440') === 0) && !common.has(id));
+    if (propCands.length) {
+      try {
+        const got = await loadPropItems(userData, buildDirs, dirHints);
+        propItems = got.map;
+        cfgLog.push('勾玉/符石=' + (propItems.size ? propItems.size + '条/' + got.from : '未取到'));
+      } catch (e) {
+        cfgLog.push('勾玉/符石失败:' + ((e && e.message) || String(e)));
+      }
     }
 
     // 只在配置表里查不到的（例如忍者碎片）才去图鉴包里找
@@ -1426,17 +2047,22 @@ async function runShopExport(opts) {
       const c = common.get(id);
       const a = archive.get(id);
       const b = beast.get(id);
-      let desc = c && c.desc ? (c.extraDesc ? c.desc + ' ' + c.extraDesc : c.desc) : (a ? a.desc : '');
+      const f = fashion.get(id);
+      const p = propItems.get(id);
+      let desc = c && c.desc
+        ? (c.extraDesc ? c.desc + ' ' + c.extraDesc : c.desc)
+        : ((a && a.desc) || (f && f.desc) || '');
       let descMarked = '';
       if (!desc && b) {
         const h = markHighlights(b.desc || '', beastStates);
         desc = h.plain;
         descMarked = h.marked;
       }
+      if (!desc && p) desc = p.desc || '';
       meta.set(id, {
         // XML 的 name 是配置里的正名；碎片在图鉴里只有「蝎[绯流琥]」，商城显示的是「蝎[绯流琥]碎片」，
         // 所以图鉴名排在人工核对过的缓存之后
-        name: (c && c.name) || (b && b.name) || '',
+        name: (c && c.name) || (f && f.name) || (b && b.name) || (p && p.name) || '',
         archiveName: (a && a.name) || '',
         src: (c && c.src) || '',
         desc: desc || '',
@@ -1462,6 +2088,7 @@ async function runShopExport(opts) {
 
         const ninjaMap = loadNinjaMap(userData);
         let mapDirty = false;
+        const reliableIds = new Set();
         const unresolved = [];
         // 抓包里悬停卡片时请求过的忍者头像 ID（顺序不可靠，但集合可信）：
         // 图鉴同名多形态时，用它优先选中卡片实际对应的那个形态。
@@ -1470,8 +2097,10 @@ async function runShopExport(opts) {
         for (const id of fragIds) {
           const desc = meta.get(id).desc || '';
           const m = FRAGMENT_DESC_RE.exec(desc);
+          // 先用手工/截图核对过的种子映射；图鉴同形态经常缺名或后缀不一致，不能让它抢先
           let ninjaId = null;
-          if (m) {
+          if (ninjaMap[id] && nsGot.map.has(String(ninjaMap[id]))) ninjaId = String(ninjaMap[id]);
+          if (!ninjaId && m) {
             const cands = resolveNinjaIds(idx.buf, m[1].trim());
             // 优先选「抓包头像集合里出现过、且有技能数据」的候选
             for (const c of cands) {
@@ -1479,18 +2108,19 @@ async function runShopExport(opts) {
             }
             if (!ninjaId) ninjaId = pickNinjaId(idx.buf, m[1].trim(), nsGot.map);
           }
-          // 图鉴里查不到的，用「碎片ID → 忍者ID」映射兜底
-          if (!ninjaId && ninjaMap[id] && nsGot.map.has(String(ninjaMap[id]))) ninjaId = String(ninjaMap[id]);
           if (!ninjaId) {
             unresolved.push({ id, name: (m && m[1].trim()) || meta.get(id).name || '' });
             continue;
           }
           if (ninjaMap[id] !== Number(ninjaId) && ninjaMap[id] !== ninjaId) { ninjaMap[id] = Number(ninjaId); mapDirty = true; }
           const blocks = buildSkillBlocks(nsGot.map.get(ninjaId), skGot.map);
-          if (blocks) ninjaOf.set(id, { 忍者ID: Number(ninjaId), 技能列表: blocks });
+          if (blocks) {
+            ninjaOf.set(id, { 忍者ID: Number(ninjaId), 技能列表: blocks });
+            reliableIds.add(id);
+          }
         }
 
-        // 图鉴里查不到的（或候选里没有头像集合命中的），再用技能描述打分 + 1:1 排除
+        // 图鉴里查不到的（或候选里没有头像集合命中的），用技能描述打分兜底；不再做 1:1 排除
         const still = unresolved.filter((f) => !ninjaOf.has(f.id));
         if (still.length) {
           try {
@@ -1501,7 +2131,7 @@ async function runShopExport(opts) {
               const blocks = buildSkillBlocks(nsGot.map.get(String(nid)), skGot.map);
               if (!blocks) continue;
               ninjaOf.set(itemId, { 忍者ID: Number(nid), 技能列表: blocks });
-              if (ninjaMap[itemId] !== Number(nid)) { ninjaMap[itemId] = Number(nid); mapDirty = true; }
+              // 自动推断只用于本次导出，不写入 shop-ninja-map.json：避免一次猜错长期生效
             }
             if (got.notes.length) cfgLog.push('自动推断：' + got.notes.join('；'));
           } catch (e) {
@@ -1509,8 +2139,56 @@ async function runShopExport(opts) {
           }
         }
         if (mapDirty) saveNinjaMap(userData, ninjaMap);
+        // 保留映射/图鉴/名称评分优先；只返回仍缺信息项，绝不进入 mapDirty。
+        const hover = resolveNinjasByHover({ fragIds, ninjaOf, reliableIds,
+          capture: await collectHoverSegments(jsonl), ninjaSkills: nsGot.map, skills: skGot.map });
+        hoverNotes = hover.notes;
+        for (const [id, info] of hover.assigned) ninjaOf.set(id, info);
+        if (hoverNotes.length) cfgLog.push(hoverNotes.join('；'));
+        const noSkill = fragIds.filter((id) => !ninjaOf.has(id));
+        if (noSkill.length) cfgLog.push('技能未解析：' + noSkill.join(','));
       } catch (e) {
         cfgLog.push('技能加载失败:' + ((e && e.message) || String(e)));
+      }
+    }
+
+    // ---------- 忍者技能图标 ----------
+    // 悬停忍者碎片时客户端会请求 assets/skill/<目录>/<SkillCFG.iconId>.png；
+    // 没有响应体的按真实 URL 补下载，保存为 images/技能_<图标ID>.png。
+    if (ninjaOf.size) {
+      const skillIconIds = new Set();
+      for (const info of ninjaOf.values()) {
+        for (const s of (info.技能列表 || [])) if (s.图标ID) skillIconIds.add(String(s.图标ID));
+      }
+      skillIconTotal = skillIconIds.size;
+      if (skillIconTotal) {
+        try {
+          const gotSkillIcons = await collectSkillIcons(jsonl, skillIconIds);
+          for (const [id, info] of gotSkillIcons.found) {
+            if (info.buf) skillIcons.set(String(id), info);
+          }
+          // 抓包里没有请求的（常见于客户端走了旧资源版本缓存）再按资源版本兜底探测
+          let missingSkills = [...skillIconIds].filter((id) => !skillIcons.has(id));
+          if (missingSkills.length) {
+            try {
+              await fillMissingSkillIcons(userData, skillIcons, missingSkills,
+                gotSkillIcons.builds, gotSkillIcons.dirs, buildDirs, cfgLog, gotSkillIcons.found);
+            } catch (e) {
+              cfgLog.push('技能图标兜底失败:' + ((e && e.message) || String(e)));
+            }
+            missingSkills = [...skillIconIds].filter((id) => !skillIcons.has(id));
+          }
+          if (missingSkills.length) cfgLog.push('技能图标缺失=' + missingSkills.length + '/' + skillIconTotal);
+          else cfgLog.push('技能图标=' + skillIcons.size + '/' + skillIconTotal);
+          for (const info of ninjaOf.values()) {
+            for (const s of (info.技能列表 || [])) {
+              const icon = skillIcons.get(String(s.图标ID));
+              if (icon) s.图标 = 'images/技能_' + s.图标ID + '.' + icon.ext;
+            }
+          }
+        } catch (e) {
+          cfgLog.push('技能图标提取失败:' + ((e && e.message) || String(e)));
+        }
       }
     }
 
@@ -1541,15 +2219,16 @@ async function runShopExport(opts) {
     for (const [id, info] of iconMap.found) if (info.buf) icons.set(String(id), info);
 
     resolved = new Map();
+    // 图标以物品表 <src> 为准（客户端加载 src.png）；物品自身 ID 只作 src 缺失/取不到时的兜底。
     for (const id of itemIds) {
       const src = meta.get(id).src;
-      const info = icons.get(id) || (src ? icons.get(String(src)) : null);
+      const info = (src ? icons.get(String(src)) : null) || icons.get(id);
       if (info) resolved.set(id, info);
     }
     missingIcons = itemIds.filter((id) => !resolved.has(id));
 
     const nowSec = (activity && activity.serverNow) || Math.floor(Date.now() / 1000);
-    out = buildOutput({ activity, range: shop.last.range, items, names, resolved, meta, nowSec, rewardMap, ninjaOf });
+    out = buildOutput({ activity, range: shop.last.range, items, names, resolved, meta, nowSec, rewardMap, ninjaOf, common });
 
     // 名称缓存：新出现的 ID 留空占位，方便用户补
     let dirty = false;
@@ -1558,6 +2237,7 @@ async function runShopExport(opts) {
       const nm = displayName(k, meta.get(k).name || meta.get(k).archiveName || '');
       if (!(k in names)) { names[k] = nm; dirty = true; }
       else if (!names[k] && nm) { names[k] = nm; dirty = true; }
+      else if (nm && k.indexOf('239') === 0 && names[k] !== nm) { names[k] = nm; dirty = true; }
       else if (names[k] && k.indexOf('204') === 0 && names[k].indexOf('碎片') < 0) { names[k] = names[k] + '碎片'; dirty = true; }
     }
     if (dirty) saveNames(userData, names);
@@ -1565,7 +2245,7 @@ async function runShopExport(opts) {
     error = (e && e.message) || String(e);
   }
 
-  let dir = path.join(app.getPath('desktop'), '火影商城特惠', '商城特惠_' + timestamp());
+  let dir = (opts && opts.outDir) || path.join(app.getPath('desktop'), '火影商城特惠', '商城特惠_' + timestamp());
   let dirNote = '';
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -1576,17 +2256,79 @@ async function runShopExport(opts) {
   }
 
   const files = { json: '', txt: '', diag: '', images: 0 };
+  let skillImages = 0;
+  const imageWriteNotes = [], writtenItems = new Map(), writtenSkills = new Map();
+  const skillFailure = new Map();
+  const hasNinja = item => item.忍者 && Number.isSafeInteger(Number(item.忍者.忍者ID)) && Number(item.忍者.忍者ID) > 0;
 
   if (out) {
+    // 图标引用先前由解析阶段生成，此处只以实际写入并读回验证的文件为准。
+    // 分母只来自已识别忍者的真实图标 ID；未知忍者不补造五项技能。
+    const expectedSkills = new Set();
+    for (const item of out.商品) {
+      if (!hasNinja(item)) continue;
+      for (const skill of (item.忍者 && Array.isArray(item.忍者.技能列表) ? item.忍者.技能列表 : [])) {
+        if (Number.isSafeInteger(Number(skill.图标ID)) && Number(skill.图标ID) > 0) expectedSkills.add(String(skill.图标ID));
+      }
+    }
+    skillIconTotal = expectedSkills.size;
+    let imageDirReady = false;
     try {
       fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
-      for (const [id, info] of resolved) {
-        try {
-          fs.writeFileSync(path.join(dir, 'images', id + '.' + info.ext), info.buf);
-          files.images++;
-        } catch (e) { /* 单张失败不影响其它 */ }
+      imageDirReady = true;
+    } catch (e) {
+      imageWriteNotes.push('图片目录创建失败；所有图片引用已清除');
+    }
+    const writeImage = (name, info) => {
+      if (!imageDirReady) return { reason: '图片目录创建失败' };
+      const buf = info && info.buf;
+      const ext = Buffer.isBuffer(buf) && imageExtOf(buf);
+      if (!ext ||
+          (ext === 'png' && !buf.slice(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) ||
+          (ext === 'gif' && !/^GIF8[79]a$/.test(buf.slice(0, 6).toString('latin1'))) ||
+          (ext === 'jpg' && buf[2] !== 0xFF)) {
+        return { reason: '无效图片或响应体缺失' };
       }
-    } catch (e) { /* ignore */ }
+      const ref = 'images/' + name + '.' + ext, file = path.join(dir, ref);
+      let existed = false, wrote = false;
+      try {
+        existed = fs.existsSync(file);
+        fs.writeFileSync(file, buf);
+        wrote = true;
+        const saved = fs.readFileSync(file);
+        if (!saved.equals(buf)) throw new Error('image verification');
+        return { ref };
+      } catch (e) {
+        // 仅清理由本次输出新建或写坏的单个文件，不扫描/清理其它目录。
+        try { if ((!existed || wrote) && fs.existsSync(file)) fs.unlinkSync(file); } catch (cleanupError) { /* 引用仍清除 */ }
+        return { reason: wrote ? '图片写入校验失败' : '图片写入失败' };
+      }
+    };
+    for (const item of out.商品) {
+      const id = String(item.物品ID);
+      const saved = writeImage(id, resolved.get(id));
+      item.图片 = saved.ref || '';
+      if (saved.ref) writtenItems.set(id, saved.ref);
+      else imageWriteNotes.push('商品图片 ' + id + '：' + saved.reason);
+    }
+    for (const id of expectedSkills) {
+      const saved = writeImage('技能_' + id, skillIcons.get(id));
+      if (saved.ref) writtenSkills.set(id, saved.ref);
+      else {
+        skillFailure.set(id, saved.reason);
+        imageWriteNotes.push('技能图片 ' + id + '：' + saved.reason);
+      }
+    }
+    for (const item of out.商品) {
+      for (const skill of (item.忍者 && Array.isArray(item.忍者.技能列表) ? item.忍者.技能列表 : [])) {
+        const ref = hasNinja(item) && writtenSkills.get(String(skill.图标ID));
+        if (ref) skill.图标 = ref;
+        else delete skill.图标;
+      }
+    }
+    files.images = writtenItems.size;
+    skillImages = writtenSkills.size;
+    missingIcons = out.商品.filter(item => !item.图片).map(item => String(item.物品ID));
 
     const ctx = {};
     files.json = path.join(dir, '商城特惠.json');
@@ -1596,7 +2338,21 @@ async function runShopExport(opts) {
     fs.writeFileSync(files.txt, buildText(ctx, out), 'utf8');
   }
 
-  const needDiag = !!error || !out || missingIcons.length || (out && out.商品.some((x) => !x.说明));
+  const fragments = out ? out.商品.filter(item => String(item.物品ID).indexOf('204') === 0) : [];
+  const parsedNinjas = fragments.filter(hasNinja);
+  const fragNoNinja = fragments.filter(item => parsedNinjas.indexOf(item) < 0);
+  const emptySkills = parsedNinjas.filter(item => !Array.isArray(item.忍者.技能列表) || !item.忍者.技能列表.length);
+  const missingSkillDetails = [];
+  for (const item of parsedNinjas) {
+    for (const skill of (Array.isArray(item.忍者.技能列表) ? item.忍者.技能列表 : [])) {
+      if (!skill.图标) missingSkillDetails.push(String(item.物品ID) + ' ' + item.名称 + '；技能 ' +
+        (skill.名称 || '（未命名）') + '；图标 ' + (skill.图标ID || '（无）') + '；原因：' +
+        (skill.图标ID ? (skillFailure.get(String(skill.图标ID)) || '图标响应体缺失或无效图片') : '图标标识缺失或无效'));
+    }
+  }
+  const needDiag = !!error || !out || missingIcons.length || (skillImages < skillIconTotal) ||
+    fragNoNinja.length || emptySkills.length || missingSkillDetails.length || imageWriteNotes.length || hoverNotes.length ||
+    (out && out.商品.some((x) => !x.说明));
   if (needDiag) {
     const L = [];
     L.push('商城特惠导出诊断');
@@ -1604,17 +2360,29 @@ async function runShopExport(opts) {
     L.push('netlog：' + (netlog || '（未找到）'));
     L.push('http jsonl：' + (jsonl || '（未找到）'));
     L.push('商品数：' + (out ? out.商品.length : 0));
+    L.push('忍者碎片数：' + fragments.length);
+    L.push('已解析忍者：' + parsedNinjas.length + '/' + fragments.length);
     L.push('商品响应条数：' + responseCount + (responseCount > 1 ? '（采用最后一条）' : ''));
     L.push('图片：' + files.images + '/' + (out ? out.商品.length : 0));
+    L.push('有效技能图标：' + skillImages + '/' + skillIconTotal + '（仅已识别技能的实际图标，不为未知忍者虚构分母）');
     if (buildDirs.length) L.push('候选资源目录：' + buildDirs.join(', '));
-    if (cfgNote) L.push('配置表：' + cfgNote);
+    if (cfgNote) L.push('配置表（写入前的读取统计）：' + cfgNote);
+    for (const item of fragNoNinja) L.push('未识别忍者：' + item.物品ID + ' ' + item.名称 +
+      '；原因：映射/图鉴/名称证据未解析到忍者，悬停条件未通过或配置缺失');
+    for (const item of emptySkills) L.push('空技能列表：' + item.物品ID + ' ' + item.名称 +
+      '；忍者 ' + item.忍者.忍者ID + '；原因：技能列表为空，未取得有效可见技能配置');
+    for (const detail of missingSkillDetails) L.push('缺失技能图标：' + detail);
+    for (const note of imageWriteNotes) L.push('图片输出：' + note);
+    if (hoverNotes.length) {
+      L.push('悬停补全条件证据（非 HTTP 直接商品关系，不持久化推断）：');
+      for (const note of hoverNotes) L.push('  ' + note);
+    }
     if (out) {
       const noDesc = out.商品.filter((x) => !x.说明).map((x) => String(x.物品ID));
       if (noDesc.length) L.push('没有说明的物品 ID：' + noDesc.join(', '));
       const noName = out.商品.filter((x) => !x.名称).map((x) => String(x.物品ID));
       if (noName.length) L.push('没有名称的物品 ID：' + noName.join(', '));
-      const fragNoNinja = out.商品.filter((x) => String(x.物品ID).indexOf('204') === 0 && !x.忍者).map((x) => String(x.物品ID));
-      if (fragNoNinja.length) L.push('没查到忍者技能的物品 ID：' + fragNoNinja.join(', '));
+      if (fragNoNinja.length) L.push('没查到忍者技能的物品 ID：' + fragNoNinja.map(item => item.物品ID).join(', '));
       const noDrop = out.商品.filter((x) => !x.掉落 && String(x.物品ID).indexOf('204') !== 0).map((x) => String(x.物品ID));
       if (noDrop.length) L.push('没有掉落数据的物品 ID：' + noDrop.join(', '));
     }
@@ -1629,16 +2397,19 @@ async function runShopExport(opts) {
       }
     }
     try {
-      files.diag = path.join(dir, '导出诊断.txt');
-      fs.writeFileSync(files.diag, L.join('\r\n'), 'utf8');
-    } catch (e) { /* ignore */ }
+      const diagPath = path.join(dir, '导出诊断.txt');
+      fs.writeFileSync(diagPath, L.join('\r\n'), 'utf8');
+      files.diag = diagPath;
+    } catch (e) {
+      error = (error ? error + '；' : '') + '诊断文件写入失败';
+    }
   }
 
   try {
     shell.showItemInFolder(files.json || dir);
   } catch (e) { /* ignore */ }
 
-  return { dir, files, count: out ? out.商品.length : 0, images: files.images, error };
+  return { dir, files, count: out ? out.商品.length : 0, images: files.images, skillImages, error, hoverNotes };
 }
 
 module.exports = {
@@ -1651,10 +2422,13 @@ module.exports = {
   weekdayOf,
   fmtTimeW,
   collectIcons,
+  collectSkillIcons,
   findSessionJsonl,
   resolveBuildDirs,
   resolveDirHints,
   collectHeadNinjas,
+  collectHoverSegments,
+  resolveNinjasByHover,
   autoResolveNinjas,
   parseItemXml,
   loadCommonItems,
@@ -1673,6 +2447,10 @@ module.exports = {
   buildOutput,
   loadBeastFragments,
   parseBeastFragments,
+  loadFashionItems,
+  parseFashionItems,
+  loadPropItems,
+  parsePropItems,
   loadMonsterCfg,
   parseMonsterAttr,
   resolveNinjaIds,
