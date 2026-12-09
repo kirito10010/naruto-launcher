@@ -1188,9 +1188,6 @@
       <div class="more-sec">工具</div>
       <div class="more-group">
         <div class="mi" data-act="relogin" title="清除本账号登录状态并重新登录（健康系统提示时使用）"><span class="mi-label"><span class="mi-icon">&#8634;</span>重新登录</span></div>
-        <div class="mi" data-act="maintenance"><span class="mi-label"><span class="mi-icon">&#9881;</span>清理与维护</span></div>
-        <div class="mi" data-act="shortcuts"><span class="mi-label"><span class="mi-icon">&#9000;</span>快捷键</span></div>
-        <div class="mi" data-act="debug-center"><span class="mi-label"><span class="mi-icon">&#128295;</span>调试中心</span></div>
         <div class="mi" data-act="help"><span class="mi-label"><span class="mi-icon">?</span>操作说明</span></div>
       </div>
     </div>
@@ -3099,15 +3096,9 @@
         toggleMute();
       } else if (act === 'help') {
         openHelp();
-      } else if (act === 'debug-center') {
-        setSidebar(null);
-        ipcRenderer.send('open-debug-console');
       } else if (act === 'relogin') {
         setSidebar(null);
         reloginActiveTab();
-      } else if (act === 'maintenance' || act === 'shortcuts') {
-        setSidebar(null);
-        ipcRenderer.send('open-settings-section', act);
       } else if (act === 'url-tool') {
         setSidebar(null);
         window.gameAPI.openUrlTool();
