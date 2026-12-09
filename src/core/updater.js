@@ -517,7 +517,7 @@ function init(opts) {
 
   autoUpdater.autoDownload = false;   // 必须：否则弹窗前就偷偷下载，进度事件会丢
   // 始终全量下载：差分包失败后会再下一次全量包，用户会看到「60~70MB + 144MB」两次下载。
-  // 内置更新已经降级为次要入口，直接全量更可预期。
+  // 内置更新与网盘下载并列展示，仍统一全量下载，避免重复下载。
   autoUpdater.disableDifferentialDownload = true;
   loadSnooze();
 
