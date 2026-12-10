@@ -1259,6 +1259,7 @@
     let tabs = [];
     let activeTabId = null;
     let accounts = [];
+    let blockedAccounts = new Map();   // uin -> { reason, expiresAt }
     let currentGame = null;
     let diskCache = true;
     let windowSlot = 1;   // 由主进程 game-info 下发：本窗口的会话槽位（避免多窗口共用同一 partition）
@@ -1276,6 +1277,96 @@
     let speedUiMode = 'panel';   // panel = 更多侧栏按钮组，toolbar = 顶栏下拉
     let dragEndedAt = 0;         // 刚结束拖拽的时间，用来抑制误触 click
     let accountsRenderPending = false;
+
+    function normalizeBlockUin(raw) {
+      const s = String(raw == null ? '' : raw).replace(/^o0*/i, '').replace(/\D/g, '');
+      const n = parseInt(s, 10);
+      return Number.isFinite(n) && n > 0 ? String(n) : '';
+    }
+
+    function setBlocklist(entries) {
+      const next = new Map();
+      for (const raw of (Array.isArray(entries) ? entries : [])) {
+        if (!raw) continue;
+        const uin = normalizeBlockUin(raw.uin);
+        if (!uin) continue;
+        next.set(uin, {
+          uin: uin,
+          reason: String(raw.reason || ''),
+          expiresAt: Number(raw.expiresAt) || 0
+        });
+      }
+      blockedAccounts = next;
+      enforceBlockedTabs();
+    }
+
+    function blockedInfoFor(qq) {
+      const uin = normalizeBlockUin(qq);
+      if (!uin) return null;
+      const hit = blockedAccounts.get(uin);
+      if (!hit) return null;
+      if (hit.expiresAt && hit.expiresAt <= Date.now()) {
+        blockedAccounts.delete(uin);
+        return null;
+      }
+      return Object.assign({ blocked: true }, hit);
+    }
+
+    function showAccountBlocked(info, opts) {
+      try {
+        const old = document.getElementById('accountBlockedMask');
+        if (old) old.remove();
+        const mask = document.createElement('div');
+        mask.id = 'accountBlockedMask';
+        mask.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:99999;font-family:"Microsoft YaHei",sans-serif;';
+        const card = document.createElement('div');
+        card.style.cssText = 'width:330px;background:#fff;border-radius:12px;padding:20px 22px 16px;box-shadow:0 16px 48px rgba(0,0,0,.28);color:#1e293b;';
+        const batch = !!(info && info.batch);
+        let detail = '';
+        if (batch) {
+          detail = '已跳过 ' + (info.count || 0) + ' 个被封禁的账号。';
+        } else {
+          const uin = info && info.uin ? ('QQ ' + info.uin) : '该账号';
+          detail = uin + ' 已被管理后台停用。';
+        }
+        let extra = '';
+        if (!batch && info && info.reason) extra += '<div style="margin-top:8px;color:#475569;font-size:12.5px;line-height:1.6;">原因：' + String(info.reason).replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</div>';
+        if (!batch && info && info.expiresAt) extra += '<div style="margin-top:4px;color:#64748b;font-size:12.5px;">到期：' + new Date(info.expiresAt).toLocaleString() + '</div>';
+        card.innerHTML =
+          '<div style="font-size:15px;font-weight:700;color:#b91c1c;">账号已被停用</div>' +
+          '<div style="margin-top:10px;font-size:13px;line-height:1.7;color:#334155;">' + detail + '</div>' +
+          extra +
+          '<div style="margin-top:16px;text-align:right;"><button id="accountBlockedOk" style="border:none;border-radius:8px;background:#0f766e;color:#fff;padding:7px 18px;font-size:13px;cursor:pointer;">知道了</button></div>';
+        mask.appendChild(card);
+        document.body.appendChild(mask);
+        const ok = card.querySelector('#accountBlockedOk');
+        if (ok) ok.onclick = () => {
+          mask.remove();
+          if (opts && opts.closeWindowIfEmpty && !tabs.length) {
+            try { window.close(); } catch (e) { /* ignore */ }
+          }
+        };
+        mask.addEventListener('click', (e) => { if (e.target === mask) mask.remove(); });
+      } catch (e) { /* 提示失败不影响主流程 */ }
+    }
+
+    function enforceBlockedTabs() {
+      if (!blockedAccounts.size || !tabs.length) return;
+      const hits = [];
+      tabs.slice().forEach((tab) => {
+        const account = tab && (tab._account || tab._pendingAccount);
+        if (!account) return;
+        const hit = blockedInfoFor(account.qq);
+        if (!hit) return;
+        hits.push(hit);
+        try { removeTab(tab.id); } catch (e) { /* ignore */ }
+      });
+      if (!hits.length) return;
+      if (hits.length === 1) showAccountBlocked(hits[0], { closeWindowIfEmpty: true });
+      else showAccountBlocked({ batch: true, count: hits.length, entries: hits }, { closeWindowIfEmpty: true });
+    }
+
+
 
     // QQ 游戏大厅入口：失败退避重试与临时回退（只对 app_frame 入口生效）
     const HALL_REFERER = 'https://minigame.qq.com/';
@@ -1353,6 +1444,8 @@
       fillAccount: function(accountId) {
         const account = accounts.find(a => a.id === accountId);
         if (account) {
+          const blocked = blockedInfoFor(account.qq);
+          if (blocked) { showAccountBlocked(blocked); return; }
           const tab = tabs.find(t => t.id === activeTabId);
           if (tab && tab._webview) {
             injectQuickLogin(tab._webview, account.qq, account.qqPwd || '');
@@ -1809,6 +1902,15 @@
       beginHallAttempt(tab); // 替换 guest 前取消旧复查及其异步结果
       // 凭证直连：先把 cookie 写回该账号分区，再直接打开登录成功时的地址（跳过登录页）
       const pending = tab._pendingAccount;
+      if (pending) {
+        const blocked = blockedInfoFor(pending.qq);
+        if (blocked) {
+          showAccountBlocked(blocked);
+          tab._pendingAccount = null;
+          try { removeTab(tab.id); } catch (e) { /* ignore */ }
+          return;
+        }
+      }
       const zoneLoginUrl = pending && pending.credential && pending.credential.login_url ? pending.credential.login_url : '';
       // 软过期：expires_at / expired_at 只影响状态点，不阻止注入。
       // 标记失效后仍先尝试旧凭证，服务端拒绝时会自然回到登录页；否则每次都被迫走大厅入口，
@@ -3412,12 +3514,21 @@
     });
 
     ipcRenderer.on('launch-account', (event, account) => {
+      const blocked = blockedInfoFor(account && account.qq);
+      if (blocked) { showAccountBlocked(blocked); return; }
       // 必须把完整账号对象（含 credential / id）带进新标签，否则只能填账号密码，
       // 自动保存的凭证账号没有密码就进不去。
       const cred = account && account.credential;
       const zoneName = cred && (cred.zone_name || cred.zone_id);
       addTab(accountTabName(account, zoneName), account);
     });
+
+    ipcRenderer.on('blocklist-update', (event, entries) => setBlocklist(entries));
+    ipcRenderer.on('account-blocked', (event, info) => showAccountBlocked(info));
+    try {
+      const pendingList = ipcRenderer.invoke('get-blocklist');
+      if (pendingList && pendingList.then) pendingList.then(setBlocklist).catch(() => {});
+    } catch (e) { /* ignore */ }
 
     ipcRenderer.on('window-blur', () => {
       isWindowActive = false;

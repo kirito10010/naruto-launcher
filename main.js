@@ -19,6 +19,7 @@ const urlTool = require('./src/core/url-tool');
 const maintenance = require('./src/core/maintenance');
 const shortcuts = require('./src/core/shortcuts');
 const qqgameEntry = require('./src/core/qqgame-entry');
+const blocklist = require('./src/core/blocklist');
 
 
 
@@ -1494,6 +1495,86 @@ function broadcastGameWindows(channel, payload) {
   }
 }
 
+function broadcastBlocklist() {
+  broadcastGameWindows('blocklist-update', blocklist.getEntries());
+}
+
+const purgeInFlight = new Set();
+
+async function purgeCredentialsForUin(uin) {
+  const key = normalizeUinValue(uin);
+  if (!key) return false;
+  const matched = accounts.filter((account) => {
+    if (normalizeUinValue(account.qq) === key) return true;
+    return !!(account.credential && normalizeUinValue(account.credential.uin) === key);
+  });
+  if (!matched.length) return false;
+
+  let changed = false;
+  let touchedSession = false;
+  for (const account of matched) {
+    const old = account.credential || {};
+    const hasCredential = !!(old.login_url || old.skey || (Array.isArray(old.cookies) && old.cookies.length));
+    if (hasCredential || account.credentials) {
+      account.credential = {
+        zone_id: old.zone_id || account.lastZoneId || 'default',
+        zone_name: old.zone_name || '',
+        login_url: '',
+        skey: '',
+        cookies: [],
+        expires_at: '',
+        captured_at: ''
+      };
+      account.lastZoneId = account.credential.zone_id;
+      delete account.credentials;
+      changed = true;
+    }
+    try {
+      const ses = require('electron').session.fromPartition('persist:qq-' + account.qq);
+      try {
+        const cookies = await ses.cookies.get({});
+        if (cookies && cookies.length) touchedSession = true;
+      } catch (e) { /* ignore */ }
+      await ses.clearStorageData();
+      try { await ses.clearCache(); } catch (e) { /* ignore */ }
+    } catch (e) {
+      log('[blocklist] 清理账号分区失败: ' + e.message, 'WARN');
+    }
+  }
+
+  if (changed) {
+    saveAccounts();
+    broadcastAccountsChanged();
+    log('[blocklist] 已清除封禁账号凭证: ' + key);
+  }
+  return changed || touchedSession;
+}
+
+async function applyCredentialPurge() {
+  const entries = blocklist.getEntries().filter((entry) => entry.purgeCredential);
+  for (const entry of entries) {
+    if (purgeInFlight.has(entry.uin)) continue;
+    purgeInFlight.add(entry.uin);
+    try {
+      const purged = await purgeCredentialsForUin(entry.uin);
+      if (purged) {
+        online.postJson('/api/credential-purged', {
+          uin: entry.uin,
+          clientId: ensureClientId()
+        }).then((result) => {
+          if (result && result.ok) {
+            log('[blocklist] 凭证清除设备计数: ' + result.count);
+          }
+        }).catch(() => {});
+      }
+    } catch (e) {
+      log('[blocklist] 清除凭证失败: ' + e.message, 'WARN');
+    } finally {
+      purgeInFlight.delete(entry.uin);
+    }
+  }
+}
+
 // 进入 main.html?sServerID= 之后，从该窗口分区里抓 skey 存成账号凭证
 async function captureCredentialFromGuest(guest, url) {
   try {
@@ -1645,6 +1726,11 @@ function partitionHasLiveGuest(ses) {
 // 把凭证里的 cookie 原样写回指定分区
 ipcMain.handle('apply-credential', async (event, partition, cred) => {
   if (!partition || !cred || !cred.login_url) return false;
+  const blocked = cred.uin ? blocklist.isBlocked(cred.uin) : null;
+  if (blocked) {
+    log('[blocklist] 拒绝注入封禁账号: ' + blocked.uin);
+    return false;
+  }
   const ses = require('electron').session.fromPartition(partition);
   if (partitionHasLiveGuest(ses)) {
     log('[credential] 分区正在使用，跳过凭证覆盖 → ' + partition);
@@ -3521,16 +3607,28 @@ function createLauncherWindow() {
   }
   .gc-online .dot { width:5px; height:5px; border-radius:50%; background:var(--accent); }
   .gc-online b { font-weight:600; color:var(--text); }
-  .quick { margin-top:auto; display:flex; gap:10px; padding-bottom:8px; }
+  .quick { margin-top:auto; display:grid; grid-template-columns:1fr 1fr; gap:10px; padding-bottom:8px; }
   .pill {
-    flex:1; padding:11px; border:1px solid var(--accentSoft2); border-radius:12px; cursor:pointer;
+    width:100%; padding:11px; border:1px solid var(--accentSoft2); border-radius:12px; cursor:pointer;
     font-size:12.5px; font-weight:600; color:var(--accent);
     background:var(--panel);
     box-shadow:0 2px 8px var(--shadowColor);
     transition:background .16s, transform .16s, border-color .16s;
+    position:relative;
   }
   .pill:hover { background:var(--accentSoft); transform:translateY(-1px); }
   .pill:active { transform:translateY(0); }
+  /* 公告未读数角标 */
+  .pill-badge {
+    position:absolute; top:-6px; right:-6px;
+    min-width:16px; height:16px; padding:0 4px;
+    border-radius:8px; background:#ef4444; color:#fff;
+    font-size:10.5px; font-weight:600; line-height:16px; text-align:center;
+    box-shadow:0 0 0 2px var(--bg);
+    display:none; pointer-events:none;
+  }
+  .pill-badge.show { display:block; }
+
   /* 底栏 */
   .bottombar {
     flex:0 0 48px; height:48px; display:flex; align-items:center;
@@ -3750,6 +3848,12 @@ function createLauncherWindow() {
     font-family:inherit; font-size:11px; color:var(--text);
     background:var(--hover); padding:1px 4px; border-radius:4px;
   }
+  .notice-item { padding:10px 0; border-bottom:1px dashed var(--border); }
+  .notice-item:first-child { padding-top:0; }
+  .notice-item:last-child { border-bottom:none; padding-bottom:0; }
+  .notice-title { font-size:13px; font-weight:700; color:var(--text); }
+  .notice-time { font-size:11px; color:var(--sub); margin-top:3px; }
+  .notice-content { margin-top:7px; font-size:12.5px; line-height:1.7; color:var(--text); white-space:pre-wrap; word-break:break-word; }
 </style>
 </head>
 <body>
@@ -3790,6 +3894,9 @@ function createLauncherWindow() {
     <div class="quick">
       <button class="pill" id="btnJoinGroup" onclick="joinQQGroup()">&#128172; 加入QQ群</button>
       <button class="pill" onclick="openSite()">&#127760; 官方网站</button>
+      <button class="pill" onclick="openBanPanel()">&#128737; 禁用后台</button>
+      <button class="pill" id="btnAnnouncement" onclick="openAnnouncements()">&#128227; 公告<span class="pill-badge" id="noticeBadge"></span></button>
+
     </div>
   </main>
 
@@ -3957,6 +4064,15 @@ function createLauncherWindow() {
     <div class="help-body guide" id="helpBody"></div>
   </section>
 
+  <div class="help-mask" id="noticeMask"></div>
+  <section class="help-card" id="noticeCard">
+    <div class="help-head">
+      <span>公告</span>
+      <button class="sheet-close" id="btnNoticeClose">&#10005;</button>
+    </div>
+    <div class="help-body" id="noticeBody"></div>
+  </section>
+
   <script>
     const { ipcRenderer, shell } = require('electron');
 
@@ -4012,6 +4128,11 @@ function createLauncherWindow() {
       });
     }
     function openSite() { shell.openExternal('http://49.235.142.253/'); }
+    function openBanPanel() {
+      ipcRenderer.invoke('open-ban-panel').catch(function () {
+        shell.openExternal('http://49.235.142.253:10001/ban');
+      });
+    }
     function changeFlash(choice) { ipcRenderer.send('set-flash-choice', choice); }
     function changeCaptureMode(mode) { ipcRenderer.send('set-capture-mode', mode); }
     function toggleForceGpu(on) { ipcRenderer.send('set-force-gpu', on); }
@@ -4744,6 +4865,100 @@ function createLauncherWindow() {
       if (e.key === 'Escape') closeHelp();
     });
 
+    const noticeMask = document.getElementById('noticeMask');
+    const noticeCard = document.getElementById('noticeCard');
+    const noticeBadge = document.getElementById('noticeBadge');
+    function closeNotice() {
+      noticeMask.classList.remove('open');
+      noticeCard.classList.remove('open');
+    }
+    // 未读公告数量角标：数量 0 时隐藏
+    function setNoticeBadge(count) {
+      const n = Number(count) || 0;
+      if (n <= 0) { noticeBadge.classList.remove('show'); noticeBadge.textContent = ''; return; }
+      noticeBadge.textContent = n > 9 ? '9+' : String(n);
+      noticeBadge.classList.add('show');
+    }
+    // 拉一次公告，算未读数（createdAt 大于上次已读时间的算未读）
+    // 节流：在线人数事件每 5 秒来一次，不能每次都请求服务器
+    let lastNoticeFetchAt = 0;
+    function refreshNoticeBadge(force) {
+      const now = Date.now();
+      if (!force && now - lastNoticeFetchAt < 20000) return Promise.resolve(0);
+      lastNoticeFetchAt = now;
+      return ipcRenderer.invoke('get-announcements').then(function (data) {
+        if (!data || data.ok === false) { setNoticeBadge(0); return 0; }
+        const seen = Number(data.seenAt) || 0;
+
+        const list = data && Array.isArray(data.announcements) ? data.announcements : [];
+        let unread = 0;
+        for (let i = 0; i < list.length; i++) {
+          if ((Number(list[i].createdAt) || 0) > seen) unread++;
+        }
+        setNoticeBadge(unread);
+        return unread;
+      }).catch(function () { setNoticeBadge(0); return 0; });
+    }
+
+    function renderAnnouncements(data) {
+      const body = document.getElementById('noticeBody');
+      const list = (data && Array.isArray(data.announcements) ? data.announcements : [])
+        .slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+      if (!list.length) {
+        body.innerHTML = '<div style="color:var(--sub);font-size:12px;">暂无公告</div>';
+        return 0;
+      }
+      body.innerHTML = list.map(function (a) {
+        const title = escapeHtml(a.title || '公告');
+        const time = a.createdAt ? new Date(a.createdAt).toLocaleString() : '';
+        const content = escapeHtml(a.content || '');
+        return '<div class="notice-item">' +
+          '<div class="notice-title">' + title + '</div>' +
+          (time ? '<div class="notice-time">' + time + '</div>' : '') +
+          (content ? '<div class="notice-content">' + content + '</div>' : '') +
+        '</div>';
+      }).join('');
+      return list.reduce(function (m, a) { return Math.max(m, Number(a.createdAt) || 0); }, 0);
+    }
+    function openAnnouncements() {
+      noticeMask.classList.add('open');
+      noticeCard.classList.add('open');
+      const body = document.getElementById('noticeBody');
+      body.innerHTML = '<div style="color:var(--sub);font-size:12px;">加载中…</div>';
+      ipcRenderer.invoke('get-announcements').then(function (data) {
+        if (data && data.ok === false) {
+          body.innerHTML = '<div style="color:var(--sub);font-size:12px;">无法连接服务器</div>';
+          return;
+        }
+        const latestAt = renderAnnouncements(data);
+
+        // 看过即标记已读：把「最新公告时间」写进配置，角标随之消失
+        if (latestAt > 0) {
+          ipcRenderer.invoke('mark-announcements-read', latestAt).then(function () {
+            setNoticeBadge(0);
+          }).catch(function () { /* ignore */ });
+        } else {
+          setNoticeBadge(0);
+        }
+      }).catch(function () {
+        body.innerHTML = '<div style="color:var(--sub);font-size:12px;">无法连接服务器</div>';
+      });
+    }
+
+    document.getElementById('btnNoticeClose').onclick = closeNotice;
+    noticeMask.onclick = closeNotice;
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeNotice();
+    });
+    // 未读角标：页面加载拉一次；之后每 30 秒刷新（后台发公告后能及时看到）
+    // 另外窗口重新获得焦点、收到在线人数更新时也顺手刷新一次（20 秒节流）
+    refreshNoticeBadge(true);
+    setInterval(function () { refreshNoticeBadge(true); }, 30 * 1000);
+    window.addEventListener('focus', function () { refreshNoticeBadge(); });
+    ipcRenderer.on('online-update', function () { refreshNoticeBadge(); });
+
+
+
 
     document.getElementById('btnDebug').onclick = function () { ipcRenderer.send('open-debug-console'); };
     document.getElementById('btnMin').onclick = function () { ipcRenderer.send('launcher-minimize'); };
@@ -5061,6 +5276,10 @@ function createGameWindow(url, gameName, account, opts) {
     : path.join('src', 'ui', 'game.html');
   win.loadFile(hostFile);
 
+  win.webContents.on('did-finish-load', () => {
+    try { win.webContents.send('blocklist-update', blocklist.getEntries()); } catch (e) { /* ignore */ }
+  });
+
   // 卡死/崩溃看门狗：宿主页面 + 每个 webview 客进程
   // 同时统计「标签页数」用于在线人数：每附加一个 webview 算 1，销毁时减 1
   const winLabel = 'game#slot' + (windowSlot || '?');
@@ -5294,7 +5513,14 @@ function createGameWindow(url, gameName, account, opts) {
       const accountId = (payload && typeof payload === 'object') ? payload.accountId : payload;
       const zoneId = (payload && typeof payload === 'object') ? payload.zoneId : '';
       const account = accounts.find((a) => String(a.id) === String(accountId));
-      if (account) senderWin.webContents.send('launch-account', pickAccountForZone(account, zoneId));
+      if (account) {
+        const blocked = blocklist.isBlocked(account.qq);
+        if (blocked) {
+          senderWin.webContents.send('account-blocked', blocked);
+          return;
+        }
+        senderWin.webContents.send('launch-account', pickAccountForZone(account, zoneId));
+      }
     }
   });
 
@@ -5303,9 +5529,19 @@ function createGameWindow(url, gameName, account, opts) {
     const senderWin = BrowserWindow.fromWebContents(event.sender);
     if (senderWin === win) {
       const validAccounts = accounts.filter(a => a.qq);
+      const blocked = [];
       validAccounts.forEach(account => {
+        const hit = blocklist.isBlocked(account.qq);
+        if (hit) { blocked.push(hit); return; }
         senderWin.webContents.send('launch-account', pickAccountForZone(account, account.lastZoneId));
       });
+      if (blocked.length) {
+        senderWin.webContents.send('account-blocked', {
+          batch: true,
+          count: blocked.length,
+          entries: blocked
+        });
+      }
     }
   });
 
@@ -6231,8 +6467,31 @@ app.whenReady().then(async () => {
   initSpeedControl();
   updater.init({
     log,
-    currentVersion: CURRENT_VERSION
+    currentVersion: CURRENT_VERSION,
+    getLauncherWindow: () => (launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : null),
+    // 强制更新：先掐掉所有游戏窗口，未更新前不允许继续玩
+    onForceLock: () => {
+      try {
+        for (let i = 0; i < gameWindows.length; i++) {
+          const gw = gameWindows[i];
+          if (gw && gw.win && !gw.win.isDestroyed()) gw.win.destroy();
+        }
+        gameWindows = [];
+      } catch (e) {
+        log('[update] 强制更新关闭游戏窗口失败: ' + e.message, 'WARN');
+      }
+    },
+    // 强制更新：用户放弃更新 → 直接退出启动器（destroy 绕过「关闭即隐藏到托盘」的拦截）
+    onForceQuit: () => {
+      log('[update] 强制更新：用户未更新，退出启动器');
+      isQuitting = true;
+      try {
+        if (launcherWindow && !launcherWindow.isDestroyed()) launcherWindow.destroy();
+      } catch (e) { /* ignore */ }
+      try { app.quit(); } catch (e) { /* ignore */ }
+    }
   });
+
 
   // 初始化流量抓包层（关闭时零副作用）
   // [全量抓包] CDP 抓包（http-*.jsonl）只有全量模式和喵问答模式需要（喵问答要靠它拿配图）；
@@ -6263,6 +6522,62 @@ app.whenReady().then(async () => {
       if (launcherWindow && !launcherWindow.isDestroyed()) {
         launcherWindow.webContents.send('online-update', data);
       }
+    },
+    onReport: (data) => {
+      const remoteVersion = data && data.blocklistVersion;
+      if (remoteVersion && remoteVersion !== blocklist.getVersion()) {
+        blocklist.refresh().then(() => {
+          broadcastBlocklist();
+          applyCredentialPurge();
+        }).catch(() => {});
+      }
+    }
+  });
+
+  // 管理后台封禁列表：本地缓存 + 定时拉取；服务不可达时保持旧缓存/放行
+  blocklist.init({
+    log: (m) => log(m, 'INFO'),
+    cacheFile: path.join(app.getPath('userData'), 'blocklist.json')
+  });
+  function refreshBlocklist() {
+    blocklist.refresh().then(() => {
+      broadcastBlocklist();
+      applyCredentialPurge();
+    }).catch(() => {});
+  }
+  applyCredentialPurge();
+  refreshBlocklist();
+  const blocklistTimer = setInterval(refreshBlocklist, 5 * 60 * 1000);
+  if (blocklistTimer.unref) blocklistTimer.unref();
+
+  ipcMain.handle('get-blocklist', () => blocklist.getEntries());
+  // 公告：返回数据里带上「上次已读时间」，渲染进程据此算未读数
+  ipcMain.handle('get-announcements', async () => {
+    const seenAt = Number(config.announcementsSeenAt) || 0;
+    const data = await online.getJson('/api/announcements');
+    if (!data || typeof data !== 'object') return { ok: false, announcements: [], seenAt: seenAt };
+    return Object.assign({}, data, { ok: true, seenAt: seenAt });
+  });
+
+  // 打开公告后标记已读：只增不减，避免回退导致老公告重新变成未读
+  ipcMain.handle('mark-announcements-read', (event, createdAt) => {
+    const ts = Number(createdAt) || 0;
+    if (ts > 0) {
+      const prev = Number(config.announcementsSeenAt) || 0;
+      if (ts > prev) {
+        config.announcementsSeenAt = ts;
+        saveConfig();
+      }
+    }
+    return { ok: true, seenAt: Number(config.announcementsSeenAt) || 0 };
+  });
+
+  ipcMain.handle('open-ban-panel', () => {
+    try {
+      shell.openExternal(online.getServerUrl().replace(/\/+$/, '') + '/ban');
+      return true;
+    } catch (e) {
+      return false;
     }
   });
 

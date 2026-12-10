@@ -95,3 +95,8 @@ resources/mods/**/*.swf
 
 # 本地回归 harness（含本地路径与历史标记，不公开）
 tools/regression-steady-launcher.js
+
+# 另一台机器拷回来的 userData 与修复后导出结果（体积大、含账号数据）
+另一台电脑数据/
+修复后导出/
+

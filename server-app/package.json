@@ -1,7 +1,7 @@
 {
   "name": "hyol-online-server",
-  "version": "1.2.0",
-  "description": "火影OL 启动器 · 在线人数后台",
+  "version": "1.3.3",
+  "description": "火影OL 启动器 · 管理后台与在线人数服务",
   "main": "main.js",
   "author": "",
   "license": "ISC"

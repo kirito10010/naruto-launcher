@@ -24,6 +24,8 @@ const { app, BrowserWindow, ipcMain, screen, dialog, net, shell } = require('ele
 const fs = require('fs');
 const path = require('path');
 const { autoUpdater } = require('electron-updater');
+const updatePolicy = require('./update-policy');
+
 
 const OWNER = 'kirito10010';
 const REPO = 'naruto-launcher';
@@ -59,9 +61,18 @@ const NOTES_SOURCES = [
   `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`
 ];
 
+// 版本策略（历史版本清单）来源：用于判断「是否必须强制更新」
+// 允许使用的版本窗口 = 最新 + 往前 MAX_ALLOWED_BEHIND 个已发布版本（见 update-policy.js）
+const POLICY_SOURCES = [
+  `https://gh-proxy.com/https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=30`,
+  `https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=30`
+];
+
 const MAX_RETRY = 3;          // 下载换源重试次数上限
 const PROBE_TIMEOUT = 4000;   // 单源探测超时（electron-updater 内部 socket 超时是 60s，太长）
 const NOTES_TIMEOUT = 6000;   // 更新说明拉取超时
+const POLICY_TIMEOUT = 6000;  // 版本策略拉取超时
+
 const FALLBACK_NOTES = '有新版本可用，点击「前去下载」获取安装包';
 const WIN_WIDTH = 460;
 // 默认引导到网盘下载（内置更新走缤纷云有流量成本）
@@ -77,6 +88,7 @@ let orderPos = 0;       // 当前位于 feedOrder 的位置
 let getUpdateSource = () => 'mirror';   // 'mirror' | 'github'
 let retries = 0;
 let notesPromise = null;
+let policyPromise = null;
 
 let updateWindow = null;
 let updateWindowShown = false;   // 高度算好后再显示，避免先以初始高度闪一下、内容显示不全
@@ -88,6 +100,19 @@ let showError = false;      // 用户主动更新后才弹错误框
 let userUpdating = false;   // 用户已点过「立即更新」，不要再重复弹提示窗
 let errorHandled = false;   // 单次下载内只处理一次错误（downloadUpdate 的 reject 与 'error' 事件会重复触发）
 let snoozedUntil = 0;       // 点「前去下载」后的免打扰截止时间
+
+// 强制更新（低于最低支持版本 → 不更新无法使用）
+let forceMode = false;      // 当前弹窗是否为强制模式
+let forceMin = '';          // 本次生效的最低支持版本
+let forceBlocked = false;   // 本次会话已进入强制拦截
+let closeSuppressed = false; // 关窗不当作「放弃更新」（下载中 / 安装中）
+let forceQuitSent = false;  // 已经走过强制退出，避免重复触发
+
+let onForceLock = () => {}; // 主进程注入：关闭所有游戏窗口
+let onForceQuit = () => { try { app.quit(); } catch (e) { /* ignore */ } };
+let getLauncherWindow = () => null;   // 主进程注入：取启动器窗口（强制窗的模态父窗）
+
+
 
 function snoozeFile() {
   return path.join(app.getPath('userData'), 'update-snooze.json');
@@ -306,6 +331,84 @@ async function fetchReleaseNotes() {
   return '';
 }
 
+// ---------- 版本策略（强制更新判定） ----------
+// 历史版本清单只有 GitHub Releases 能提供；拉不到就用上次成功的缓存，
+// 缓存也没有就直接放弃强制（fail-open）：网络问题不能把所有人挡在门外。
+function policyCacheFile() {
+  return path.join(app.getPath('userData'), 'update-policy.json');
+}
+
+function readPolicyCache() {
+  try {
+    const data = JSON.parse(fs.readFileSync(policyCacheFile(), 'utf8'));
+    const versions = Array.isArray(data && data.versions) ? data.versions : [];
+    if (!versions.length) return null;
+    return { versions: versions, at: (data && data.at) || '' };
+  } catch (e) {
+    return null;
+  }
+}
+
+function writePolicyCache(versions) {
+  try {
+    fs.writeFileSync(policyCacheFile(), JSON.stringify({ versions: versions, at: new Date().toISOString() }), 'utf8');
+  } catch (e) {
+    log('[update] 写入版本策略缓存失败: ' + e.message, 'WARN');
+  }
+}
+
+// 返回已发布版本号数组（降序）或 null
+async function fetchPolicyVersions() {
+  if (process.env.NARUTO_UPDATE_NO_FORCE === '1') {
+    info('强制更新已关闭（NARUTO_UPDATE_NO_FORCE=1）');
+    return null;
+  }
+  const results = await Promise.all(POLICY_SOURCES.map((u) => netGet(u, POLICY_TIMEOUT)));
+  for (const r of results) {
+    if (!r || r.status !== 200 || !r.body) continue;
+    let list = null;
+    try { list = JSON.parse(r.body); } catch (e) { continue; }
+    if (!Array.isArray(list)) continue;
+    const versions = updatePolicy.parseReleaseTags(list);
+    if (!versions.length) continue;
+    writePolicyCache(versions);
+    info('版本策略: 已发布 ' + versions.length + ' 个版本');
+    return versions;
+  }
+  const cached = readPolicyCache();
+  if (cached) {
+    log('[update] 取版本策略失败，使用本地缓存（' + cached.versions.length + ' 个版本）', 'WARN');
+    return cached.versions;
+  }
+  log('[update] 取不到版本策略，本次不做强制更新', 'WARN');
+  return null;
+}
+
+// 判定本次更新是否需要强制
+async function resolveForce(latestVersion) {
+  const testMin = process.env.NARUTO_UPDATE_TEST === '1'
+    ? updatePolicy.normalizeVersion(process.env.NARUTO_UPDATE_TEST_MIN)
+    : '';
+  if (testMin) {
+    info('测试用最低支持版本: ' + testMin);
+    return { force: updatePolicy.shouldForce(currentVersion, latestVersion, testMin), minSupported: testMin };
+  }
+  let versions = null;
+  try { versions = await policyPromise; } catch (e) { versions = null; }
+  if (!versions || !versions.length) {
+    const cached = readPolicyCache();
+    versions = cached ? cached.versions : null;
+  }
+  if (!versions || !versions.length) return { force: false, minSupported: '' };
+  const releases = versions.map((v) => ({ tag_name: v }));
+  const policy = updatePolicy.buildPolicy({ releases: releases, latest: latestVersion });
+  return {
+    force: updatePolicy.shouldForce(currentVersion, latestVersion, policy.minSupported),
+    minSupported: policy.minSupported
+  };
+}
+
+
 function maxWindowHeight() {
   try { return Math.round(screen.getPrimaryDisplay().workAreaSize.height * 0.8); }
   catch (e) { return 560; }
@@ -317,7 +420,7 @@ function showUpdateWindow(updateInfo) {
   if (updateWindow && !updateWindow.isDestroyed()) { updateWindow.focus(); return; }
 
   updateWindowShown = false;
-  updateWindow = new BrowserWindow({
+  const winOptions = {
     width: WIN_WIDTH,
     height: 200,
     resizable: false,
@@ -325,11 +428,24 @@ function showUpdateWindow(updateInfo) {
     minimizable: false,
     fullscreenable: false,
     frame: true,
-    title: '发现新版本',
+    title: forceMode ? '必须更新后才能使用' : '发现新版本',
     show: false,
     backgroundColor: '#ffffff',
     webPreferences: { nodeIntegration: true, contextIsolation: false }
-  });
+  };
+  // 强制模式：模态挂在启动器窗口上，未更新前不能操作启动器
+  if (forceMode) {
+    let parent = null;
+    try { parent = getLauncherWindow(); } catch (e) { parent = null; }
+    if (parent && !parent.isDestroyed()) {
+      winOptions.parent = parent;
+      winOptions.modal = true;
+    } else {
+      winOptions.alwaysOnTop = true;
+    }
+  }
+
+  updateWindow = new BrowserWindow(winOptions);
   updateWindow.setMenu(null);
   updateWindow.loadFile('src/ui/update.html');
 
@@ -338,7 +454,9 @@ function showUpdateWindow(updateInfo) {
       current: currentVersion,
       latest: updateInfo.version,
       notes: cleanNotes(updateInfo.releaseNotes),
-      maxHeight: maxWindowHeight()
+      maxHeight: maxWindowHeight(),
+      force: forceMode,
+      minSupported: forceMin
     });
   });
   updateWindow.once('ready-to-show', () => {
@@ -350,8 +468,21 @@ function showUpdateWindow(updateInfo) {
       }
     }, 1500);
   });
-  updateWindow.on('closed', () => { updateWindow = null; });
+  updateWindow.on('closed', () => {
+    updateWindow = null;
+    // 强制模式下关掉提示窗 = 放弃更新 = 退出启动器（下载中/安装中除外）
+    if (forceMode && !closeSuppressed) quitForForce();
+  });
 }
+
+// 强制模式退出：由主进程注入的回调决定怎么退（销毁游戏窗口 + 退出启动器）
+function quitForForce() {
+  if (forceQuitSent) return;
+  forceQuitSent = true;
+  try { onForceQuit(); } catch (e) { log('[update] 强制退出失败: ' + e.message, 'ERROR'); }
+}
+
+
 
 function closeUpdateWindow() {
   if (updateWindow && !updateWindow.isDestroyed()) updateWindow.close();
@@ -395,8 +526,9 @@ function startDownload() {
 
 // ---------- 检测 ----------
 async function runCheck() {
-  notesPromise = fetchReleaseNotes();   // 与检测并行
-  const idx = await pickFeed();         // 多源取版本最高者（镜像优先）
+  notesPromise = fetchReleaseNotes();      // 与检测并行
+  policyPromise = fetchPolicyVersions();   // 与检测并行（强制更新判定用）
+  const idx = await pickFeed();            // 多源取版本最高者（镜像优先）
   if (idx == null) {
     log('[update] 所有更新源均不可用，本次跳过更新检查', 'WARN');
     return;
@@ -414,7 +546,15 @@ async function runCheck() {
 // ---------- 事件 ----------
 async function onUpdateAvailable(updateInfo) {
   info('发现新版本: ' + updateInfo.version);
-  if (skipped || downloaded || userUpdating || Date.now() < snoozedUntil) return;
+
+  const decision = await resolveForce(updateInfo.version);
+  forceMode = !!decision.force;
+  forceMin = decision.minSupported || '';
+
+  // 已在下载 / 已下载完成：不再重复弹窗
+  if (downloaded || userUpdating) return;
+  // 普通模式尊重「稍后提醒」「前去下载」的免打扰；强制模式忽略（老版本上残留的免打扰记录也无效）
+  if (!forceMode && (skipped || Date.now() < snoozedUntil)) return;
 
   let notes = '';
   try { notes = (await notesPromise) || ''; } catch (e) { notes = ''; }
@@ -423,8 +563,17 @@ async function onUpdateAvailable(updateInfo) {
   if (!notes.trim()) notes = FALLBACK_NOTES;
   info('更新说明长度: ' + notes.length);
   updateInfo.releaseNotes = notes;
+
+  if (forceMode) {
+    log('[update] 强制更新：当前 ' + currentVersion + ' 低于最低支持版本 ' + forceMin, 'WARN');
+    if (!forceBlocked) {
+      forceBlocked = true;
+      try { onForceLock(); } catch (e) { log('[update] 关闭游戏窗口失败: ' + e.message, 'WARN'); }
+    }
+  }
   showUpdateWindow(updateInfo);
 }
+
 
 function onProgress(p) {
   if (!progressWindow || progressWindow.isDestroyed()) return;
@@ -440,8 +589,31 @@ function onDownloaded(updateInfo) {
   info('更新包下载完成: ' + (updateInfo && updateInfo.version));
   downloaded = true;
   showError = false;
+  // 强制模式下关窗会触发「退出启动器」，必须在关窗前先标记为安装中
+  if (forceMode) closeSuppressed = true;
+
   closeProgressWindow();
   closeUpdateWindow();
+
+  if (forceMode) {
+    // 强制更新：只给「立即重启」，避免用户停在旧版本
+    dialog.showMessageBox({
+      type: 'info',
+
+      title: '更新完成',
+      message: '更新包已下载完成，版本: ' + ((updateInfo && updateInfo.version) || ''),
+      detail: '必须重启完成更新后才能使用启动器。',
+      buttons: ['立即重启'],
+      defaultId: 0,
+      cancelId: 0
+    }).then(() => {
+      try { autoUpdater.quitAndInstall(); } catch (e) { log('[update] 重启安装失败: ' + e.message, 'ERROR'); }
+    }).catch(() => {
+      try { autoUpdater.quitAndInstall(); } catch (e) { /* ignore */ }
+    });
+    return;
+  }
+
   dialog.showMessageBox({
     type: 'info',
     title: '更新完成',
@@ -453,6 +625,7 @@ function onDownloaded(updateInfo) {
     if (r.response === 0) autoUpdater.quitAndInstall();
   }).catch(() => {});
 }
+
 
 function onError(e) {
   log('更新出错: ' + (e && e.message ? e.message : e), 'ERROR');
@@ -479,6 +652,28 @@ function onError(e) {
 
   if (showError) {
     showError = false;
+    if (forceMode) {
+      // 强制更新失败：必须让用户能重试，也必须能退出（不能把人卡死）
+      dialog.showMessageBox({
+        type: 'error',
+        title: '更新失败',
+        message: '更新失败，必须完成更新才能继续使用',
+        detail: (e && e.message) || '未知错误',
+        buttons: ['重试', '退出启动器'],
+        defaultId: 0,
+        cancelId: 1
+      }).then((r) => {
+        if (r.response === 0) {
+          retries = 0;
+          errorHandled = false;
+          showError = true;
+          startDownload();
+        } else {
+          quitForForce();
+        }
+      }).catch(() => {});
+      return;
+    }
     dialog.showMessageBox({
       type: 'error',
       title: '更新失败',
@@ -489,11 +684,16 @@ function onError(e) {
   }
 }
 
+
 // ---------- 初始化 ----------
 function init(opts) {
   log = (opts && opts.log) || (() => {});
   currentVersion = (opts && opts.currentVersion) || app.getVersion();
   getUpdateSource = (opts && opts.getUpdateSource) || (() => 'mirror');
+  onForceLock = (opts && opts.onForceLock) || (() => {});
+  onForceQuit = (opts && opts.onForceQuit) || (() => { try { app.quit(); } catch (e) { /* ignore */ } });
+  getLauncherWindow = (opts && opts.getLauncherWindow) || (() => null);
+
 
   devTestMode = process.env.NARUTO_UPDATE_TEST === '1';
   if (!app.isPackaged && !devTestMode) { log('开发模式，跳过自动更新检查'); return; }
@@ -533,10 +733,11 @@ function init(opts) {
 
   ipcMain.on('update-action', (event, action) => {
     if (action === 'download-site') {
-      // 引导到网盘下载：关闭弹窗并静默 2 小时
+      // 引导到网盘下载：普通模式关闭弹窗并静默 2 小时；强制模式打开下载页后退出启动器
       skipped = true;
       snoozedUntil = Date.now() + SNOOZE_MS;
       saveSnooze();
+      closeSuppressed = true;
       closeUpdateWindow();
       info('用户选择前去下载，暂停更新提示至 ' + new Date(snoozedUntil).toLocaleString());
       try {
@@ -545,21 +746,36 @@ function init(opts) {
       } catch (e) {
         log('打开下载页失败: ' + e.message, 'WARN');
       }
+      if (forceMode) {
+        // 强制模式：安装包已在浏览器里下载，启动器这边先退出
+        log('[update] 强制更新：已打开下载页，退出启动器', 'WARN');
+        quitForForce();
+      }
+      return;
+    }
+    if (action === 'exit') {
+      // 强制窗的「退出启动器」按钮
+      closeSuppressed = true;
+      closeUpdateWindow();
+      quitForForce();
       return;
     }
     if (action === 'later') {
+      if (forceMode) return;   // 强制模式没有「稍后提醒」
       skipped = true;
       closeUpdateWindow();
       return;
     }
     if (action === 'update') {
       userUpdating = true;
+      closeSuppressed = true;   // 下载中关窗不能当成「放弃更新」
       closeUpdateWindow();
       showError = true;
       retries = 0;
       startDownload();
     }
   });
+
 
   autoUpdater.on('checking-for-update', () => info('正在检查更新…'));
   autoUpdater.on('update-not-available', () => info('当前已是最新版本'));

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>禁用账号后台</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; }
+  body {
+    font-family:'Microsoft YaHei', 'Segoe UI', sans-serif;
+    background:linear-gradient(160deg,#eef5fb 0%,#f6f9fc 100%);
+    color:#1e293b; font-size:13px;
+    -webkit-user-select:none; user-select:none;
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .hidden { display:none !important; }
+  .card {
+    width:360px; background:#fff; border:1px solid #e2ebf3; border-radius:14px;
+    padding:24px 24px 20px; box-shadow:0 12px 36px rgba(30,42,55,.08);
+  }
+  h1 { font-size:17px; margin-bottom:6px; }
+  .sub { color:#94a3b8; font-size:12px; line-height:1.6; margin-bottom:16px; }
+  label { display:block; font-size:12px; color:#64748b; margin:10px 0 5px; }
+  input, select {
+    width:100%; border:1px solid #dbe6f0; border-radius:8px; background:#fff;
+    color:#1e293b; padding:9px 10px; font-size:13px; outline:none;
+  }
+  input:focus, select:focus { border-color:#2dd4bf; }
+  button {
+    width:100%; border:none; border-radius:9px; padding:10px; font-size:13px;
+    cursor:pointer; font-weight:600; font-family:inherit;
+  }
+  .primary { background:linear-gradient(135deg,#14b8a6,#2dd4bf); color:#fff; margin-top:16px; }
+  .primary:hover { filter:brightness(1.04); }
+  .ghost { background:#f1f5f9; color:#475569; margin-top:10px; font-weight:400; }
+  .msg { margin-top:10px; min-height:18px; font-size:12px; }
+  .err { color:#b91c1c; }
+  .ok { color:#0f766e; }
+  .head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; gap:10px; }
+  .head .who { font-size:12px; color:#0f766e; }
+  .head .out { width:auto; padding:5px 10px; font-size:11.5px; border:1px solid #e2ebf3; background:#fff; color:#64748b; border-radius:7px; font-weight:400; cursor:pointer; }
+  .hint { font-size:11.5px; color:#94a3b8; line-height:1.7; margin-top:10px; }
+</style>
+</head>
+<body>
+
+<section class="card" id="loginView">
+  <h1>禁用账号后台</h1>
+  <div class="sub">使用主管理员分配的子管理员备注名和密码登录。登录后只能禁用账号。</div>
+  <form id="loginForm">
+    <label>备注名</label>
+    <input type="text" id="loginName" autocomplete="username" placeholder="子管理员备注名">
+    <label>密码</label>
+    <input type="password" id="loginPassword" autocomplete="current-password" placeholder="子管理员密码">
+    <button class="primary" id="loginBtn" type="submit">登录</button>
+    <div class="msg" id="loginMsg"></div>
+  </form>
+</section>
+
+<section class="card hidden" id="banView">
+  <div class="head">
+    <h1>禁用账号</h1>
+    <span class="who" id="who"></span>
+  </div>
+  <div class="sub">提交后会同步到启动器；只能新增禁用，解禁由主管理员操作。</div>
+  <form id="banForm">
+    <label>QQ 号</label>
+    <input type="text" id="banUin" inputmode="numeric" placeholder="数字 QQ / UIN">
+    <label>原因</label>
+    <input type="text" id="banReason" maxlength="200" placeholder="可选，例如：违规使用">
+    <label>禁用时长</label>
+    <select id="banDuration">
+      <option value="1">1 天</option>
+      <option value="3">3 天</option>
+      <option value="7" selected>7 天</option>
+      <option value="30">30 天</option>
+      <option value="permanent">永久</option>
+    </select>
+    <label style="display:flex;align-items:center;gap:6px;margin-top:12px;color:#334155;"><input type="checkbox" id="banPurge" style="width:auto;"> 同时删除该账号凭证</label>
+    <button class="primary" id="banBtn" type="submit">提交禁用</button>
+    <div class="msg" id="banMsg"></div>
+  </form>
+  <button class="ghost" id="logoutBtn">退出登录</button>
+  <div class="hint">管理后台可查看每条禁用记录：操作人、QQ、原因、时长、时间。</div>
+</section>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+
+  function normalizeUin(raw) {
+    const s = String(raw == null ? '' : raw).replace(/^o0*/i, '').replace(/\D/g, '');
+    const n = parseInt(s, 10);
+    return Number.isFinite(n) && n > 0 ? String(n) : '';
+  }
+
+  function setMsg(el, text, ok) {
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'msg ' + (text ? (ok ? 'ok' : 'err') : '');
+  }
+
+  function showLogin() {
+    $('banView').classList.add('hidden');
+    $('loginView').classList.remove('hidden');
+    $('loginPassword').value = '';
+    setMsg($('loginMsg'), '');
+  }
+
+  function showBan(name) {
+    $('loginView').classList.add('hidden');
+    $('banView').classList.remove('hidden');
+    $('who').textContent = name ? ('当前：' + name) : '';
+    setMsg($('banMsg'), '');
+  }
+
+  function api(path, options) {
+    const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+    if (opts.body && typeof opts.body !== 'string') {
+      opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+      opts.body = JSON.stringify(opts.body);
+    }
+    return fetch(path, opts).then((res) => {
+      if (res.status === 401) { showLogin(); throw new Error('登录已失效'); }
+      return res.json().catch(() => ({ ok: false, error: '响应解析失败' }));
+    });
+  }
+
+  $('loginForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const name = $('loginName').value.trim();
+    const password = $('loginPassword').value;
+    if (!name || !password) { setMsg($('loginMsg'), '请输入备注名和密码'); return; }
+    $('loginBtn').disabled = true;
+    api('/api/ban/login', { method: 'POST', body: { name, password } })
+      .then((data) => {
+        if (!data || !data.ok) throw new Error((data && data.error) || '登录失败');
+        showBan(data.name || name);
+      })
+      .catch((err) => setMsg($('loginMsg'), err.message || '登录失败'))
+      .then(() => { $('loginBtn').disabled = false; });
+  });
+
+  $('banForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const uin = normalizeUin($('banUin').value);
+    if (!uin) { setMsg($('banMsg'), '请输入有效 QQ 号'); return; }
+    $('banBtn').disabled = true;
+    setMsg($('banMsg'), '');
+    api('/api/ban/add', {
+      method: 'POST',
+      body: {
+        uin: uin,
+        reason: $('banReason').value,
+        duration: $('banDuration').value,
+        purgeCredential: $('banPurge').checked
+      }
+    }).then((data) => {
+      if (!data || !data.ok) throw new Error((data && data.error) || '提交失败');
+      setMsg($('banMsg'), '已禁用 QQ ' + uin + '（' + (data.duration || '') + '）', true);
+      $('banUin').value = '';
+      $('banReason').value = '';
+    }).catch((err) => {
+      setMsg($('banMsg'), err.message || '提交失败');
+    }).then(() => { $('banBtn').disabled = false; });
+  });
+
+  $('logoutBtn').addEventListener('click', function () {
+    fetch('/api/ban/logout', { method: 'POST', credentials: 'same-origin' })
+      .catch(() => {})
+      .then(showLogin);
+  });
+
+  fetch('/api/ban/session', { credentials: 'same-origin' })
+    .then((r) => r.json())
+    .then((data) => {
+      if (data && data.authed) showBan(data.name || '');
+      else showLogin();
+    })
+    .catch(showLogin);
+})();
+</script>
+</body>
+</html>

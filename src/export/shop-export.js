@@ -1601,6 +1601,79 @@ function collectResCacheBuilds(userData, deadline) {
   return [...out];
 }
 
+// 本地技能图标索引：res-cache 元数据里已经出现过的 assets/skill/<dir>/<id>.<ext>
+// 客户端常常直接从自己的 Flash 侧缓存取图标（不发 HTTP 请求），但启动器的资源缓存里可能早就存了，
+// 这时直接读本地文件即可，不用联网猜资源版本。
+function buildLocalSkillIconIndex(userData, idSet) {
+  const dir = path.join(userData, 'res-cache');
+  const index = new Map();          // 图标ID → { url, key, ext }
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (e) { return index; }
+  const ids = new Set([...(idSet || [])].map(String));
+  for (const f of files) {
+    if (!/\.json$/.test(f)) continue;
+    const meta = readJsonSafe(path.join(dir, f), null);
+    const url = meta && typeof meta.url === 'string' ? meta.url : '';
+    if (!url) continue;
+    const m = /res\.huoying\.qq\.com\/[^/]+\/assets\/skill\/([^/]*)\/(\d+)\.(png|jpg|jpeg|gif|webp)/i.exec(url);
+    if (!m) continue;
+    const id = m[2];
+    if (ids.size && !ids.has(id)) continue;
+    if (index.has(id)) continue;
+    index.set(id, { url: url, key: f.replace(/\.json$/, ''), ext: m[3].toLowerCase() });
+  }
+  return index;
+}
+
+// 从本地缓存读技能图标：res-cache 优先，其次 cfg-cache（两者 key 算法相同）
+function readLocalSkillIcon(userData, entry) {
+  if (!entry || !entry.key) return null;
+  for (const dirName of ['res-cache', 'cfg-cache']) {
+    try {
+      const buf = fs.readFileSync(path.join(userData, dirName, entry.key + '.bin'));
+      const ext = imageExtOf(buf);
+      if (ext) return { buf: buf, ext: ext, url: entry.url };
+    } catch (e) { /* 换下一个目录 */ }
+  }
+  return null;
+}
+
+// 资源版本邻域：资源是按「每个小版本一个目录」发布的，缺的图标常常就在已知版本的相邻号段里
+// （实测纲手[和服] 在 8.43Build301、自来也[蛤蟆临唱] 在 8.41Build301，而抓包里完全没有 8.4x）
+function buildVariants(build) {
+  const m = /^(NarutoBeta)(\d+)\.(\d+)Build(\d+)$/.exec(String(build || ''));
+  if (!m) return [];
+  const major = Number(m[2]);
+  const minor = Number(m[3]);
+  const buildNo = Number(m[4]);
+  const out = [];
+  for (let dm = -3; dm <= 3; dm++) {
+    const mm = minor + dm;
+    if (mm < 1) continue;
+    for (const db of [0, -1, 1]) {
+      const bb = buildNo + db;
+      if (bb < 1) continue;
+      const v = m[1] + major + '.' + String(mm).padStart(2, '0') + 'Build' + bb;
+      if (out.indexOf(v) < 0) out.push(v);
+    }
+  }
+  return out;
+}
+
+// 最后兜底：按大版本号段粗扫（只在前面都没命中且还有时间预算时使用）
+function buildCoarseGrid() {
+  const out = [];
+  for (let major = 6; major <= 12; major++) {
+    for (let minor = 1; minor <= 50; minor++) {
+      for (const buildNo of [300, 301]) {
+        out.push('NarutoBeta' + major + '.' + String(minor).padStart(2, '0') + 'Build' + buildNo);
+      }
+    }
+  }
+  return out;
+}
+
+
 async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds, capturedDirs, buildDirs, notes, capturedIcons) {
   if (!missingIds.length) return found;
   const deadline = Date.now() + 60000;
@@ -1612,20 +1685,58 @@ async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds
     if (d && dirs.indexOf(d) < 0) dirs.push(d);
   }
 
+  const wanted = [...new Set(missingIds.map(String))].filter((id) => !found.has(id));
+
+  // ① 本地资源缓存索引：命中即用，零网络（客户端从自己缓存取图时，启动器这边往往也存过）
+  const localIndex = buildLocalSkillIconIndex(userData, wanted);
+  let localHits = 0;
+  for (const id of wanted) {
+    const entry = localIndex.get(id);
+    if (!entry) continue;
+    const info = readLocalSkillIcon(userData, entry);
+    if (!info) continue;
+    found.set(id, info);
+    cache[id] = info.url;
+    dirty = true;
+    localHits++;
+  }
+
+  const remaining = wanted.filter((id) => !found.has(id));
+  if (!remaining.length) {
+    if (dirty) { try { fs.writeFileSync(cacheFile, JSON.stringify(cache, null, 2), 'utf8'); } catch (e) { /* ignore */ } }
+    if (notes) notes.push('技能图标本地缓存命中 ' + localHits + '/' + wanted.length + '（无需联网）');
+    return found;
+  }
+
   const current = (capturedBuilds && capturedBuilds[0]) || '';
   const curRank = buildRank(current);
   const captured = [...new Set(capturedBuilds || [])].filter(Boolean);
-  const candidates = [];
-  const push = (b) => { if (b && !captured.includes(b) && candidates.indexOf(b) < 0) candidates.push(b); };
-  (buildDirs || []).forEach(push);
+
+  // ② 候选 build：本地索引里出现过的 build（最可信）→ 抓包 build → res-cache 全部 build（按与当前版本的距离）
+  //    → netlog 发现的目录 → 邻域扩展（±1~3 个小版本）。不再截断成 8 个，实测截断会把正确的 8.43/8.41 挤掉。
+  const known = [];
+  const addBuild = (b) => { if (b && known.indexOf(b) < 0) known.push(b); };
+  for (const entry of localIndex.values()) {
+    const m = SKILL_ICON_RE.exec(entry.url);
+    if (m) addBuild(m[1]);
+  }
+  captured.forEach(addBuild);
   collectResCacheBuilds(userData, deadline)
     .sort((a, b) => Math.abs(buildRank(a) - curRank) - Math.abs(buildRank(b) - curRank))
-    .forEach(push);
+    .forEach(addBuild);
+  (buildDirs || []).forEach(addBuild);
 
-  const history = candidates.slice(0, 8);  // 捕获版本不被历史候选挤掉。
+  const buildList = known.slice(0, 64);
+  for (const b of known.slice(0, 16)) {
+    for (const v of buildVariants(b)) {
+      if (buildList.indexOf(v) < 0) buildList.push(v);
+    }
+  }
+
   let preferred = '';
+  let netTried = 0;
   const states = [];
-  for (const id of [...new Set(missingIds.map(String))]) {
+  for (const id of remaining) {
     if (Date.now() >= deadline) break;
     if (found.has(id)) continue;
     const capturedInfo = capturedIcons && capturedIcons.get(id);
@@ -1634,15 +1745,15 @@ async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds
       try {
         const buf = fs.readFileSync(path.join(cfgCacheDir(userData), cacheKey(capturedInfo.url) + '.bin'));
         const ext = imageExtOf(buf);
-        if (ext) { found.set(id, { buf, ext, url: capturedInfo.url }); continue; }
+        if (ext) { found.set(id, { buf: buf, ext: ext, url: capturedInfo.url }); continue; }
       } catch (e) { /* cache miss */ }
     }
     const priority = [];
-    const add = (url) => { if (url && !priority.includes(url)) priority.push(url); };
-    if (capturedInfo) add(capturedInfo.url);
+    const add = (url) => { if (url && priority.indexOf(url) < 0) priority.push(url); };
+    if (capturedInfo && capturedInfo.url) add(capturedInfo.url);
     if (typeof cache[id] === 'string') add(cache[id]);
     for (const b of captured) for (const d of dirs) add(RES_BASE + b + '/assets/skill/' + d + '/' + id + '.png');
-    states.push({ id, priority, history: null, tried: new Set(), active: 0, done: false });
+    states.push({ id: id, priority: priority, history: null, grid: null, tried: new Set(), active: 0, done: false });
   }
   let expired = false;
   await new Promise((resolve) => {
@@ -1662,15 +1773,28 @@ async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds
       if (state.priority.length) return state.active ? '' : state.priority.shift();
       if (!state.history) {
         if (state.active) return '';
-        const order = preferred && history.includes(preferred) ? [preferred].concat(history.filter(b => b !== preferred)) : history;
+        const order = preferred && buildList.indexOf(preferred) >= 0
+          ? [preferred].concat(buildList.filter((b) => b !== preferred)) : buildList;
         state.history = [];
         for (const b of order) for (const d of dirs) {
           const url = RES_BASE + b + '/assets/skill/' + d + '/' + state.id + '.png';
           if (!state.tried.has(url)) state.history.push(url);
         }
       }
-      const preferredIndex = preferred ? state.history.findIndex(url => url.startsWith(RES_BASE + preferred + '/')) : -1;
-      return preferredIndex >= 0 ? state.history.splice(preferredIndex, 1)[0] : (state.history.shift() || '');
+      if (state.history.length) {
+        const preferredIndex = preferred ? state.history.findIndex((url) => url.startsWith(RES_BASE + preferred + '/')) : -1;
+        return preferredIndex >= 0 ? state.history.splice(preferredIndex, 1)[0] : state.history.shift();
+      }
+      // ③ 候选耗尽且仍有预算：按大版本号段粗扫（每图标约 700 个 URL，404 很快）
+      if (!state.grid) {
+        if (state.active) return '';
+        state.grid = [];
+        for (const b of buildCoarseGrid()) for (const d of dirs) {
+          const url = RES_BASE + b + '/assets/skill/' + d + '/' + state.id + '.png';
+          if (!state.tried.has(url)) state.grid.push(url);
+        }
+      }
+      return state.grid.shift() || '';
     };
     const pump = () => {
       if (finished) return;
@@ -1685,7 +1809,8 @@ async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds
         if (!url) break;
         state.tried.add(url);
         state.active++;
-        const task = { state, pending: trySkillIconUrl(url) };
+        netTried++;
+        const task = { state: state, pending: trySkillIconUrl(url) };
         active.add(task);
         task.pending.then((info) => {
           active.delete(task);
@@ -1713,10 +1838,17 @@ async function fillMissingSkillIcons(userData, found, missingIds, capturedBuilds
     try { fs.writeFileSync(cacheFile, JSON.stringify(cache, null, 2), 'utf8'); } catch (e) { /* ignore */ }
   }
   const missing = missingIds.map(String).filter((id) => !found.has(id));
-  if (missing.length && notes) notes.push('技能图标补图' + (expired ? '达到60秒总预算' : '候选探测结束') +
-    '，未补齐：' + [...new Set(missing)].join(',') + '；保留已成功结果，可稍后重试');
+  if (notes) {
+    notes.push('技能图标补图：本地命中' + localHits + '，联网探测' + netTried + '次，候选目录' +
+      buildList.length + '个' + (preferred ? '（命中版本 ' + preferred + '）' : ''));
+  }
+  if (missing.length && notes) {
+    notes.push('技能图标依旧缺失：' + [...new Set(missing)].join(',') +
+      '（官方资源里也没找到，可重新抓包时进游戏把该忍者卡片悬停一次）');
+  }
   return found;
 }
+
 
 // ---------- 文本宽度（中文按 2 列） ----------
 function dispWidth(s) {
