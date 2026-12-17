@@ -99,4 +99,6 @@ tools/regression-steady-launcher.js
 # 另一台机器拷回来的 userData 与修复后导出结果（体积大、含账号数据）
 另一台电脑数据/
 修复后导出/
+目标测算示例/
+
 

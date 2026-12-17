@@ -2,17 +2,30 @@
 
 // 游戏窗口可自定义快捷键：统一 chord 规范化、冲突校验与按键匹配。
 // 保留键（F9 老板键 / F11 全屏 / Esc / Ctrl+方向键 / Alt+1..9 / Ctrl+Shift+B）不进入自定义列表。
+const GROUP_ORDER = ['标签与账号', '窗口'];
+
 const ACTIONS = [
-  { id: 'refresh', label: '刷新当前标签', default: 'F5' },
-  { id: 'new-tab', label: '新建标签', default: 'Ctrl+T' },
-  { id: 'close-tab', label: '关闭当前标签', default: 'Ctrl+W' },
-  { id: 'close-window', label: '关闭窗口', default: 'Ctrl+Alt+W' },
-  { id: 'prev-tab', label: '上一个标签', default: 'Ctrl+Shift+Tab' },
-  { id: 'next-tab', label: '下一个标签', default: 'Ctrl+Tab' },
-  { id: 'toggle-tabs', label: '显示/隐藏标签栏', default: 'Alt+L' },
-  { id: 'toggle-accounts', label: '显示/隐藏账号栏', default: 'Alt+A' },
-  { id: 'mute', label: '静音/取消静音', default: 'Alt+M' },
-  { id: 'more', label: '打开更多侧栏', default: 'Alt+S' }
+  { id: 'refresh', label: '刷新当前标签', default: 'F5', group: '标签与账号' },
+  { id: 'new-tab', label: '新建标签', default: 'Ctrl+T', group: '标签与账号' },
+  { id: 'close-tab', label: '关闭当前标签', default: 'Ctrl+W', group: '标签与账号' },
+  { id: 'prev-tab', label: '上一个标签', default: 'Ctrl+Shift+Tab', group: '标签与账号' },
+  { id: 'next-tab', label: '下一个标签', default: 'Ctrl+Tab', group: '标签与账号' },
+  { id: 'toggle-tabs', label: '显示/隐藏标签栏', default: 'Alt+L', group: '标签与账号' },
+  { id: 'toggle-accounts', label: '显示/隐藏账号栏', default: 'Alt+A', group: '标签与账号' },
+  { id: 'close-window', label: '关闭窗口', default: 'Ctrl+Alt+W', group: '窗口' },
+  { id: 'mute', label: '静音/取消静音', default: 'Alt+M', group: '窗口' },
+  { id: 'more', label: '打开更多侧栏', default: 'Alt+S', group: '窗口' }
+];
+
+// 固定快捷键：不可改键，但和可改动作一起在设置/操作说明里展示，保证两边清单一致
+const FIXED = [
+  { group: '标签与账号', keys: 'Alt+1 ~ 9', label: '切换到对应标签' },
+  { group: '窗口', keys: 'Ctrl+R', label: '刷新当前标签（备用）' },
+  { group: '窗口', keys: 'Ctrl+← / →', label: '降低 / 提高窗口透明度' },
+  { group: '窗口', keys: 'Ctrl+↑ / ↓', label: '提高 / 降低变速档位' },
+  { group: '窗口', keys: 'F11', label: '全屏 / 退出全屏' },
+  { group: '窗口', keys: 'F9 / Ctrl+Shift+B', label: '老板键：隐藏 / 还原游戏窗口' },
+  { group: '窗口', keys: 'Esc', label: '关闭弹层 / 菜单 / 侧栏，再按传给游戏' }
 ];
 
 const ACTION_MAP = {};
@@ -184,12 +197,18 @@ function match(input, map) {
 function getList(map) {
   const current = merge(map);
   return ACTIONS.map(function (action) {
-    return { id: action.id, label: action.label, default: action.default, chord: current[action.id] };
+    return { id: action.id, label: action.label, default: action.default, chord: current[action.id], group: action.group };
   });
+}
+
+function fixed() {
+  return FIXED.map(function (item) { return { group: item.group, keys: item.keys, label: item.label }; });
 }
 
 module.exports = {
   ACTIONS,
+  FIXED,
+  GROUP_ORDER,
   DEFAULT_MAP: defaults(),
   normalizeChord,
   isReserved,
@@ -198,5 +217,6 @@ module.exports = {
   validate,
   set,
   match,
-  getList
+  getList,
+  fixed
 };

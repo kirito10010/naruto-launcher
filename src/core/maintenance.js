@@ -187,8 +187,9 @@ async function scan(opts) {
   eBytes += lsExpired.reduce((s, f) => s + f.bytes, 0);
   eCount += lsExpired.reduce((s, f) => s + f.count, 0);
   items.push(makeItem('electron-cache', 'Electron 缓存',
-    'Cache / Session Storage / 过期 Local Storage（保留 GPU/Code Cache）',
-    eBytes, eCount));
+    'Cache / Session Storage / 过期 Local Storage（保留 GPU/Code Cache）。' +
+    '启动器运行中会立刻重新产生几 MB，属正常现象',
+    eBytes, eCount, { confirm: true }));
 
   // 资源 / 配置缓存
   const resSize = dirSize(path.join(userData, 'res-cache'));
@@ -234,7 +235,147 @@ async function scan(opts) {
       { locked: locked, confirm: !locked }));
   }
 
+  // 会话分区里的纯缓存：不动 Cookie / Local Storage，登录态安全，含已保存账号的分区
+  let pcBytes = 0;
+  let pcCount = 0;
+  for (const entry of partitions) {
+    for (const name of ['Cache', 'GPUCache', 'Code Cache']) {
+      const st = statSafe(path.join(entry.path, name));
+      if (!st || !st.isDirectory()) continue;
+      const size = dirSize(path.join(entry.path, name));
+      pcBytes += size.bytes;
+      pcCount += size.count;
+    }
+  }
+  items.push(makeItem('partition-cache', '会话分区缓存',
+    '各分区内的 Cache / GPUCache / Code Cache（不动 Cookie 与 Local Storage，登录态安全；默认不勾选）',
+    pcBytes, pcCount, { confirm: true }));
+
   return items;
+}
+
+// 自动清理档位：只处理「可再生成的缓存」。
+// 硬规则（用户明确要求）：
+//   · 登录凭证（Partitions/Cookies、Local Storage、accounts.dat）**永不自动清理**；
+//   · 配置与游戏设置（config.json、Preferences、Local Storage）**永不自动清理**；
+//   · 游戏资源缓存给足 2GB，不够用才淘汰最旧的。
+const TRIM_PROFILES = {
+  standard: {
+    captureKeep: 1, captureDays: 3, captureMaxMB: 500,
+    resMaxMB: 2048, cfgMaxMB: 512,
+    partitionCache: false
+  },
+  aggressive: {
+    captureKeep: 1, captureDays: 1, captureMaxMB: 200,
+    resMaxMB: 1024, cfgMaxMB: 256,
+    partitionCache: false
+  }
+};
+
+const MB = 1024 * 1024;
+
+// 递归收集文件（按 mtime 升序 = 最旧在前），用于按体积淘汰
+function collectFiles(dir, acc) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { return acc; }
+  for (const name of names) {
+    const full = path.join(dir, name);
+    const st = statSafe(full);
+    if (!st || st.isSymbolicLink()) continue;
+    if (st.isDirectory()) collectFiles(full, acc);
+    else if (st.isFile()) acc.push({ path: full, size: st.size, mtime: st.mtimeMs });
+  }
+  return acc;
+}
+
+// 把目录压到上限以内：从最旧的文件开始删
+function capDir(dir, maxBytes) {
+  const st = statSafe(dir);
+  if (!st || !st.isDirectory()) return { bytes: 0, count: 0 };
+  const files = collectFiles(dir, []).sort((a, b) => a.mtime - b.mtime);
+  let total = files.reduce((s, f) => s + f.size, 0);
+  let bytes = 0;
+  let count = 0;
+  for (const f of files) {
+    if (total <= maxBytes) break;
+    if (forceRemove(f.path)) {
+      total -= f.size;
+      bytes += f.size;
+      count++;
+    }
+  }
+  return { bytes: bytes, count: count };
+}
+
+// 会话分区里的纯缓存（不动 Cookies / Local Storage，登录态安全）
+function clearPartitionCaches(userData) {
+  const root = path.join(userData, 'Partitions');
+  let bytes = 0;
+  let count = 0;
+  for (const entry of listDirs(root)) {
+    for (const name of ['Cache', 'GPUCache', 'Code Cache']) {
+      const target = path.join(entry.path, name);
+      const st = statSafe(target);
+      if (!st || !st.isDirectory()) continue;
+      const size = dirSize(target);
+      if (forceRemove(target)) { bytes += size.bytes; count += size.count; }
+    }
+  }
+  return { bytes: bytes, count: count };
+}
+
+// 启动 / 退出时的自动裁剪。profile = 'standard' | 'aggressive'，也可直接传配置对象（测试用）
+async function trim(userData, profile) {
+  const cfg = (profile && typeof profile === 'object') ? profile : TRIM_PROFILES[profile];
+  if (!userData || !cfg) return { bytes: 0, items: {} };
+  const items = {};
+  let bytes = 0;
+
+  // ① 抓包：保留最新 N 份 + 天数 + 总量上限
+  try {
+    const files = listFiles(path.join(userData, 'captures'), CAPTURE_RE)
+      .sort((a, b) => b.mtime - a.mtime);
+    const cutoff = Date.now() - cfg.captureDays * 24 * 60 * 60 * 1000;
+    let kept = 0;
+    let keptBytes = 0;
+    let freedBytes = 0;
+    let freedCount = 0;
+    for (const f of files) {
+      const overCount = kept >= cfg.captureKeep;
+      const overAge = f.mtime < cutoff;
+      const overSize = keptBytes > cfg.captureMaxMB * MB;
+      if (overCount || overAge || overSize) {
+        if (forceRemove(f.path)) { freedBytes += f.size; freedCount++; }
+        continue;
+      }
+      kept++;
+      keptBytes += f.size;
+    }
+    items.captures = { bytes: freedBytes, count: freedCount };
+    bytes += freedBytes;
+  } catch (e) { /* ignore */ }
+
+  // ② 资源 / 配置缓存：按体积上限 LRU
+  try {
+    const r = capDir(path.join(userData, 'res-cache'), cfg.resMaxMB * MB);
+    items['res-cache'] = r;
+    bytes += r.bytes;
+    const c = capDir(path.join(userData, 'cfg-cache'), cfg.cfgMaxMB * MB);
+    items['cfg-cache'] = c;
+    bytes += c.bytes;
+  } catch (e) { /* ignore */ }
+
+  // ③ 会话分区内的纯缓存：**默认不做**（用户要求凭证绝对不能被自动清理）。
+  //    只有手动「清理与维护」里勾选「会话分区缓存」才会清，而且只删 Cache 类，不动 Cookie / Local Storage。
+  if (cfg.partitionCache) {
+    try {
+      const p = clearPartitionCaches(userData);
+      items['partition-cache'] = p;
+      bytes += p.bytes;
+    } catch (e) { /* ignore */ }
+  }
+
+  return { bytes: bytes, items: items };
 }
 
 function runOne(id, userData, opts) {
@@ -307,6 +448,12 @@ function runOne(id, userData, opts) {
     return { id: id, ok: ok, bytes: before.bytes, count: before.count, error: ok ? '' : '删除失败（可能正在使用）' };
   }
 
+  if (id === 'partition-cache') {
+    const r = clearPartitionCaches(userData);
+    return { id: id, ok: true, bytes: r.bytes, count: r.count };
+  }
+
+
   if (id === 'aoyi-backups') {
     return aoyiStore.cleanupBackups(path.join(userData, 'aoyi')).then(result => Object.assign({ id }, result));
   }
@@ -341,4 +488,4 @@ async function run(ids, opts) {
   return results;
 }
 
-module.exports = { scan, run, partitionOwnerQq };
+module.exports = { scan, run, trim, partitionOwnerQq, TRIM_PROFILES };

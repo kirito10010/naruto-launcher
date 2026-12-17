@@ -510,8 +510,7 @@ function renderHtml() {
     '.ln{white-space:pre-wrap;word-break:break-word;padding:1px 0}' +
     '.ln .t{color:var(--sub)}.ln.INFO .lv{color:var(--accent)}.ln.WARN .lv{color:#b45309}.ln.ERROR .lv{color:#dc2626}' +
     '.ln .src{color:var(--accent2)}.ln .msg{color:var(--text)}' +
-    '#log::-webkit-scrollbar,.tablewrap::-webkit-scrollbar{width:9px;height:9px}' +
-    '#log::-webkit-scrollbar-thumb,.tablewrap::-webkit-scrollbar-thumb{background:var(--border);border-radius:9px}' +
+    '#log::-webkit-scrollbar,.tablewrap::-webkit-scrollbar,#envBox::-webkit-scrollbar,.dc-body::-webkit-scrollbar{width:0;height:0;display:none}' +
     '#tab-url{padding:0}' +
     '#urlFrame{flex:1;width:100%;height:100%;border:0;background:var(--bg);display:block}' +
     '.tablewrap{flex:1;overflow:auto}' +

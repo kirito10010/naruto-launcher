@@ -31,7 +31,6 @@
   RMDir /r "$APPDATA\naruto-online-launcher\Dictionaries"
   RMDir /r "$APPDATA\naruto-online-launcher\blob_storage"
   RMDir /r "$APPDATA\naruto-online-launcher\Session Storage"
-  RMDir /r "$APPDATA\naruto-online-launcher\Local Storage"
   RMDir /r "$APPDATA\naruto-online-launcher\Service Worker"
   RMDir /r "$APPDATA\naruto-online-launcher\shared_proto_db"
   Delete "$APPDATA\naruto-online-launcher\*.log"
@@ -42,4 +41,21 @@
   RMDir /r "$APPDATA\naruto-online-launcher"
 
   naruto_keep_userdata:
+
+  ; ④ 数据目录指针：卸载时一并清掉（不论后面是否删除旁边的数据目录、是否静默卸载）。
+  ;    否则重装后还会指向旧的自定义目录（例如安装目录旁边的 NarutoOnlineLauncher-Data），
+  ;    用户会以为「默认目录被改了」。新装/重装一律从 %APPDATA%\naruto-online-launcher 开始。
+  DeleteRegKey HKCU "Software\NarutoOnlineLauncher"
+  Delete "$APPDATA\naruto-online-launcher\data-dir.json"
+
+  ; ③ 「安装目录旁边」的数据目录（设置里可切过去）：单独问一次，默认保留。
+  ;    注意它在 $INSTDIR 外面，所以升级/覆盖安装不会碰它；只有卸载时才问。
+  IfSilent naruto_skip_sibling
+  IfFileExists "$INSTDIR\..\NarutoOnlineLauncher-Data\*.*" 0 naruto_skip_sibling
+  MessageBox MB_YESNO|MB_ICONQUESTION "检测到安装目录旁边的数据目录：$\r$\n$INSTDIR\..\NarutoOnlineLauncher-Data$\r$\n$\r$\n是否一起删除？选「否」会保留（账号与缓存都还在）。" IDNO naruto_skip_sibling
+  RMDir /r "$INSTDIR\..\NarutoOnlineLauncher-Data"
+
+  naruto_skip_sibling:
 !macroend
+
+

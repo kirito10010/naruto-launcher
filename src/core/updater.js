@@ -68,8 +68,11 @@ const POLICY_SOURCES = [
   `https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=30`
 ];
 
-const MAX_RETRY = 3;          // 下载换源重试次数上限
+// 下载失败换源次数上限：原来 3 次意味着一次失败可能下 4 个整包（67MB×4）。
+// 差分已经开启，失败重试会额外浪费流量，所以只保留「换一个源再试一次」。
+const MAX_RETRY = 1;
 const PROBE_TIMEOUT = 4000;   // 单源探测超时（electron-updater 内部 socket 超时是 60s，太长）
+
 const NOTES_TIMEOUT = 6000;   // 更新说明拉取超时
 const POLICY_TIMEOUT = 6000;  // 版本策略拉取超时
 
@@ -99,6 +102,8 @@ let skipped = false;        // 用户点了「稍后提醒」
 let showError = false;      // 用户主动更新后才弹错误框
 let userUpdating = false;   // 用户已点过「立即更新」，不要再重复弹提示窗
 let errorHandled = false;   // 单次下载内只处理一次错误（downloadUpdate 的 reject 与 'error' 事件会重复触发）
+let differentialFallbackUsed = false;   // 差分失败是否已经降级成全量（每次下载会话只降一次）
+
 let snoozedUntil = 0;       // 点「前去下载」后的免打扰截止时间
 
 // 强制更新（低于最低支持版本 → 不更新无法使用）
@@ -637,6 +642,19 @@ function onError(e) {
 
   closeProgressWindow();
 
+  // 差分失败（缺 blockmap / 本地没有旧安装包）→ 本次会话改成全量、同源只重下一次。
+  // electron-updater 自己也会退回全量，但某些错误（blockmap 下载失败）会直接抛错，
+  // 这里兜住，避免它落到"换源再全量"把流量翻倍。
+  const msg = String((e && e.message) || e);
+  if (showError && !differentialFallbackUsed && /blockmap|differential|Cannot download differentially/i.test(msg)) {
+    differentialFallbackUsed = true;
+    autoUpdater.disableDifferentialDownload = true;
+    log('[update] 差分下载失败，本次改为全量重下一次：' + msg.slice(0, 160), 'WARN');
+    errorHandled = false;
+    startDownload();
+    return;
+  }
+
   // 换下一个候选源重试：按本次检测的优先级顺序走（国内镜像优先 / GitHub 优先）
   if (showError && retries < MAX_RETRY && orderPos < feedOrder.length - 1) {
     retries++;
@@ -649,6 +667,7 @@ function onError(e) {
       .catch((err) => { errorHandled = false; onError(err); });
     return;
   }
+
 
   if (showError) {
     showError = false;
@@ -716,10 +735,14 @@ function init(opts) {
   }
 
   autoUpdater.autoDownload = false;   // 必须：否则弹窗前就偷偷下载，进度事件会丢
-  // 始终全量下载：差分包失败后会再下一次全量包，用户会看到「60~70MB + 144MB」两次下载。
-  // 内置更新与网盘下载并列展示，仍统一全量下载，避免重复下载。
-  autoUpdater.disableDifferentialDownload = true;
+  // 差分下载（2.6.1 起默认开启）：electron-updater 会拉 <新 exe>.blockmap 与
+  // <本机旧版本 exe>.blockmap，只下变化的块。前提是发布时两个 .blockmap 都在同一目录；
+  // 缺任何一个会自动退回全量（由 onError 的 differentialFallbackUsed 兜住，不会再换源翻倍）。
+  autoUpdater.disableDifferentialDownload = false;
+  autoUpdater.disableWebInstaller = true;   // 不用 web installer，避免每次下载打一条告警
+  differentialFallbackUsed = false;
   loadSnooze();
+
 
   ipcMain.on('update-window-height', (event, h) => {
     if (updateWindow && !updateWindow.isDestroyed()) {
@@ -772,8 +795,11 @@ function init(opts) {
       closeUpdateWindow();
       showError = true;
       retries = 0;
+      differentialFallbackUsed = false;
+      autoUpdater.disableDifferentialDownload = false;   // 新一轮下载优先再试差分
       startDownload();
     }
+
   });
 
 

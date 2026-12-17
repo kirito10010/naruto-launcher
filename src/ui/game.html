@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <title>火影忍者Online</title>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
+    * { margin: 0; padding: 0; box-sizing: border-box; scrollbar-width: none; -ms-overflow-style: none; }
+    *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
     /* 去掉 Chromium 默认焦点环（跟随系统强调色，会残留成黄框） */
     button:focus, button:focus-visible { outline: none; }
     :root {
@@ -32,6 +33,24 @@
       --sideTop: 44px;
       --sideHeight: calc(100vh - 44px);
       --sideFullHeight: 100vh;
+      /* Liquid Glass 材质变量（默认亮色；applyTheme 会按当前主题明暗切换） */
+      --glass: rgba(255,255,255,0.62);
+      --glassStrong: rgba(255,255,255,0.86);
+      --glassActive: rgba(255,255,255,0.94);
+      --glassBorder: rgba(255,255,255,0.8);
+      --glassHi: rgba(255,255,255,0.88);
+      --glassShadow: rgba(15,23,42,0.08);
+      --glassShadowDeep: rgba(15,23,42,0.14);
+      --glassChip: rgba(120,120,128,0.12);
+      --glassChipHover: rgba(120,120,128,0.2);
+      --toolbarGlass1: rgba(255,255,255,0.84);
+      --toolbarGlass2: rgba(255,255,255,0.58);
+      --sidebarGlass: rgba(255,255,255,0.72);
+      --helpGlass: rgba(255,255,255,0.86);
+      --overlayMask: rgba(15,23,42,0.22);
+      --hoverTint: rgba(120,120,128,0.1);
+      --segTrack: rgba(120,120,128,0.12);
+      --segActive: rgba(255,255,255,0.94);
     }
     body {
       background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
@@ -101,10 +120,13 @@
       display: flex;
       align-items: center;
       gap: 2px;
-      overflow: hidden;
+      overflow-x: auto;
+      overflow-y: hidden;
       flex: 1;
       min-width: 0;
+      scrollbar-width: none;
     }
+    .tabs-list::-webkit-scrollbar { display: none; width: 0; height: 0; }
     /* 标签后的空白区域：可拖动窗口；drop 仍由外层 tabs-list 接管 */
     .tabs-drag-fill {
       flex: 1 1 0;
@@ -222,10 +244,14 @@
     body.fullscreen .sidebar-backdrop { top: 0; }
     /* 标签拖拽反馈 */
     .tab-placeholder { opacity: 0; pointer-events: none; }
-    .tab-drag-ghost { position: fixed !important; z-index: 3000; pointer-events: none; opacity: .96; margin: 0 !important; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+    .tab-drag-ghost { position: fixed !important; z-index: 3000; left: 0; top: 0; pointer-events: none; opacity: .96; margin: 0 !important; box-shadow: 0 8px 24px rgba(0,0,0,.25); will-change: transform; user-select: none; transition: none !important; animation: none !important; }
+    /* 拖动中：禁用条目自身的过渡/hover 位移，避免拖影和占位切换被动画拖慢、落点抖动 */
+    body.drag-active .tab, body.drag-active .tab-sidebar-item, body.drag-active .account-sidebar-item { transition: none !important; }
+    body.drag-active .tab:hover, body.drag-active .tab-sidebar-item:hover, body.drag-active .account-sidebar-item:hover { transform: none !important; }
     .tab-drag-overlay { position: fixed; inset: 0; z-index: 1800; display: none; cursor: grabbing; }
     .tab-drag-overlay.active { display: block; }
     .tab.dragging, .tab-sidebar-item.dragging { opacity: .45; }
+    .tab, .tab-sidebar-item, .account-sidebar-item { user-select: none; -webkit-user-select: none; }
     .tab-drop-line {
       position: fixed;
       z-index: 2000;
@@ -638,6 +664,21 @@
       font-family: Consolas, 'Microsoft YaHei', monospace;
       font-size: 11.5px;
       text-align: center;
+      white-space: nowrap;
+    }
+    .help-kv.fixed kbd {
+      border-style: dashed;
+      color: var(--sub);
+      background: transparent;
+    }
+    .help-fixed-tag {
+      font-style: normal;
+      font-size: 10px;
+      color: var(--sub);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0 5px;
+      margin-left: 5px;
       white-space: nowrap;
     }
     .webview-wrap {
@@ -1085,6 +1126,147 @@
       border-color: transparent;
       filter: none;
     }
+
+    /* ================= Liquid Glass 视觉（简洁 / 通透 / 柔和） ================= */
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .toolbar {
+      height: 46px;
+      padding: 0 10px 0 12px;
+      background: linear-gradient(180deg, var(--toolbarGlass1), var(--toolbarGlass2));
+      -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
+      border-bottom: 1px solid var(--glassBorder);
+      box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 6px 20px var(--glassShadow);
+    }
+    .ttl { font-weight: 650; letter-spacing: .1px; }
+    .tbtn { border-radius: 50%; transition: background .18s, transform .18s; }
+    .tbtn:hover { background: var(--glassChip); }
+    .tabs-list { padding: 0 4px; }
+    .tab {
+      height: 30px; padding: 0 11px; border-radius: 11px;
+      transition: background .18s, border-color .18s, box-shadow .18s;
+    }
+    .tab:hover { background: var(--glass); }
+    .tab.active {
+      background: var(--glassStrong);
+      border-color: var(--glassBorder);
+      box-shadow: 0 2px 8px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    }
+    .tab-add {
+      border-radius: 50%; background: var(--glass); border-color: var(--glassBorder);
+      box-shadow: 0 1px 4px var(--glassShadow);
+    }
+    .win-ctrls { gap: 3px; }
+    .win-ctrls .cbtn { width: 32px; height: 32px; border-radius: 50%; transition: background .18s; }
+    .win-ctrls .cbtn:hover { background: var(--glassChip); }
+    .win-ctrls .cbtn.close:hover { background: #ff5f57; color: #fff; }
+    .tab-sidebar, .account-sidebar, .more-sidebar {
+      background: var(--sidebarGlass);
+      -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
+      border-color: var(--glassBorder);
+      transition: left .32s cubic-bezier(.2,.8,.2,1), right .32s cubic-bezier(.2,.8,.2,1);
+    }
+    .tab-sidebar { box-shadow: 12px 0 40px var(--glassShadowDeep), 1px 0 0 var(--glassHi) inset; }
+    .account-sidebar { box-shadow: -12px 0 40px var(--glassShadowDeep), -1px 0 0 var(--glassHi) inset; }
+    .more-sidebar { box-shadow: -16px 0 46px var(--glassShadowDeep), -1px 0 0 var(--glassHi) inset; }
+    .tab-sidebar-header, .account-sidebar-header, .more-sidebar-header { border-bottom-color: var(--glassBorder); }
+    .more-sidebar-title { font-size: 14px; font-weight: 650; }
+    .more-sidebar-close, .tab-sidebar-add, .account-sidebar-close {
+      border-radius: 50%; background: var(--glassChip); color: var(--sub);
+    }
+    .more-sidebar-close:hover, .tab-sidebar-add:hover, .account-sidebar-close:hover { background: var(--glassChipHover); color: var(--text); }
+    .more-sidebar-body { padding: 8px 12px 10px; }
+    .more-sec { margin: 12px 6px 6px; font-size: 11px; letter-spacing: .2px; }
+    .more-group {
+      background: var(--glass);
+      border: 1px solid var(--glassBorder);
+      border-radius: 16px;
+      padding: 6px;
+      margin-bottom: 8px;
+      box-shadow: 0 4px 14px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    }
+    .mi { min-height: 38px; border-radius: 11px; }
+    .mi:hover { background: var(--glassChip); }
+    .mi-icon {
+      width: 24px; height: 24px; border-radius: 8px;
+      background: var(--glassStrong); color: var(--accent);
+      box-shadow: 0 1px 3px var(--glassShadow);
+    }
+    .mi-key { border: none; border-radius: 6px; background: var(--glassChip); padding: 2px 7px; }
+    .seg { border-radius: 10px; background: var(--segTrack); padding: 2px; }
+    .seg button { border-radius: 8px; }
+    .seg button.active { background: var(--segActive); box-shadow: 0 1px 4px var(--glassShadow); color: var(--text); }
+    .more-speed-btns button {
+      border-radius: 10px; background: var(--glass); border-color: var(--glassBorder);
+    }
+    .more-speed-btns button.active { background: var(--segActive); color: var(--text); box-shadow: 0 1px 4px var(--glassShadow); }
+    .value-pill { background: var(--glassChip); border: 1px solid var(--glassBorder); }
+    .mini-switch { background: var(--glassChipHover); }
+    .tab-sidebar-item, .account-sidebar-item {
+      border-radius: 16px;
+      background: var(--glass);
+      border: 1px solid var(--glassBorder);
+      box-shadow: 0 4px 14px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+      transition: transform .18s, box-shadow .18s, background .18s, border-color .18s;
+    }
+    .tab-sidebar-item:hover, .account-sidebar-item:hover {
+      background: var(--glassStrong);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 20px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    }
+    .tab-sidebar-item.active {
+      background: var(--glassActive);
+      border-color: var(--glassBorder);
+      box-shadow: 0 6px 18px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    }
+    .account-sidebar-item { padding: 13px; margin-bottom: 9px; }
+    .account-sidebar-action-btn { border-radius: 999px; height: 28px; background: var(--glassChip); }
+    .account-sidebar-action-btn:hover { background: var(--glassChipHover); }
+    .account-sidebar-action-btn.open { background: var(--accentSoft2); color: var(--accent); }
+    .account-sidebar-action-btn.open:hover { background: var(--accentSoft2); filter: brightness(.97); }
+    .account-sidebar-action-btn.delete:hover { background: rgba(255,59,48,.14); color: #ff3b30; }
+    .account-sidebar-head .account-zone-select { font-size: 13px; }
+    .help-mask { background: var(--overlayMask); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+    .help-card {
+      border-radius: 24px; background: var(--helpGlass);
+      -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--glassBorder);
+      box-shadow: 0 24px 70px var(--glassShadowDeep);
+    }
+    /* 全局悬浮提示：角落小胶囊，淡入淡出带位移，不打断游戏、不抢焦点 */
+    .hud-toast {
+      position: fixed;
+      top: 60px;
+      right: 22px;
+      z-index: 3200;
+      pointer-events: none;
+      padding: 8px 15px;
+      border-radius: 999px;
+      background: rgba(22, 24, 28, .72);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: .2px;
+      line-height: 1.35;
+      white-space: nowrap;
+      max-width: 60vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border: 1px solid rgba(255,255,255,.16);
+      box-shadow: 0 10px 30px rgba(0,0,0,.28), 0 1px 0 rgba(255,255,255,.16) inset;
+      -webkit-backdrop-filter: blur(18px) saturate(180%);
+      backdrop-filter: blur(18px) saturate(180%);
+      opacity: 0;
+      transform: translateY(-10px) scale(.94);
+      transition: opacity .28s cubic-bezier(.22,1,.36,1), transform .34s cubic-bezier(.22,1,.36,1);
+      will-change: opacity, transform;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .hud-toast.show { opacity: 1; transform: translateY(0) scale(1); }
+    body.fullscreen .hud-toast { top: 18px; }
   </style>
 </head>
 <body>
@@ -1263,7 +1445,10 @@
     let currentGame = null;
     let diskCache = true;
     let windowSlot = 1;   // 由主进程 game-info 下发：本窗口的会话槽位（避免多窗口共用同一 partition）
-    let gameShortcuts = {};   // 动作 id → 当前 chord（设置面板可改，用于操作说明展示）
+    let gameShortcuts = {};   // 动作 id → 当前 chord
+    let gameShortcutItems = []; // 可改快捷键完整列表（含 label / group），用于操作说明展示
+    let gameShortcutFixed = []; // 固定快捷键列表（不可改，与设置面板同一份数据）
+    let gameShortcutGroups = [];
     // 渲染分辨率（固定 16:9）：只决定游戏渲染像素，整体等比缩放到窗口；默认 1792×1008
     let renderConfig = { width: 1792, height: 1008 };
     let flashQuality = 'low';   // 游戏画面画质：low（默认）/ medium / high
@@ -1272,11 +1457,43 @@
     let isAudioVolume = 100;
     let tabCounter = 0;
     let currentSpeed = 1;
+    let speedUiReady = false;
+    let lastOpacityPct = null;
+    let opacitySliderBusy = false;
+    let opacitySliderTimer = 0;
+    let lastFullscreenState = null;
+
+    // ---------- 游戏内角落轻提示（快捷键操作反馈） ----------
+    let hudToastEl = null;
+    let hudToastTimer = 0;
+    function showHudToast(text, duration) {
+      if (!text) return;
+      if (!hudToastEl) {
+        hudToastEl = document.createElement('div');
+        hudToastEl.id = 'hudToast';
+        hudToastEl.className = 'hud-toast';
+        hudToastEl.setAttribute('role', 'status');
+        hudToastEl.setAttribute('aria-live', 'polite');
+        document.body.appendChild(hudToastEl);
+      }
+      clearTimeout(hudToastTimer);
+      hudToastEl.textContent = text;
+      // 连续触发时重新播放入场动画，让每次操作都有轻柔反馈
+      if (hudToastEl.classList.contains('show')) {
+        hudToastEl.classList.remove('show');
+        void hudToastEl.offsetWidth;
+      }
+      hudToastEl.classList.add('show');
+      hudToastTimer = setTimeout(function () {
+        hudToastEl.classList.remove('show');
+      }, duration || 1150);
+    }
     let isWindowActive = true;
     let tabDisplayMode = 'sidebar';
     let speedUiMode = 'panel';   // panel = 更多侧栏按钮组，toolbar = 顶栏下拉
     let dragEndedAt = 0;         // 刚结束拖拽的时间，用来抑制误触 click
     let accountsRenderPending = false;
+    let pendingAccountsUpdate = null;
 
     function normalizeBlockUin(raw) {
       const s = String(raw == null ? '' : raw).replace(/^o0*/i, '').replace(/\D/g, '');
@@ -1953,6 +2170,9 @@
       // 不设置 allowpopups，阻止 window.open 弹窗
       webview.setAttribute('partition', getPartition(tab));
       // nativeWindowOpen=no 阻止原生窗口打开
+      // 注：nodeIntegrationInSubFrames 不能写在 webpreferences 里（Electron 11 的 <webview>
+      // 解析器会忽略它），由主进程 will-attach-webview 统一设置，否则 preload 只在主 frame 执行，
+      // 「QQ 游戏大厅」入口把游戏放在 iframe 里时画质补丁就完全进不去。
       webview.setAttribute('webpreferences', 'allowRunningInsecureContent=yes,webSecurity=no,nativeWindowOpen=no,backgroundThrottling=no');
       // Flash 调优：统一强制 quality + wmode=direct（低/中/高画质都生效）
       webview.setAttribute('preload', new URL('flash-tune-preload.js', document.baseURI).href);
@@ -2230,6 +2450,8 @@
       updateCrashOverlayVisibility();
       updateHallFallbackBannerVisibility();
 
+      if (prevTab && nextTab) showHudToast('切换到：' + nextTab.name);
+
       renderTabs();
     }
 
@@ -2444,84 +2666,220 @@
       }
     }
 
+    // 统一的拖拽 ghost：按源元素所在容器的 CSS zoom 反向缩放内容（宽高 / zoom + transform scale），
+    // 否则侧边栏（zoom: --uiScale）/ 顶栏（zoom: --toolbarScale）在 125% 等缩放下，
+    // ghost 挂到 body 后少了 zoom，会突然变小一号、文字挤在左上角。
+    function makeDragGhost(el, r, markActive) {
+      const ghost = el.cloneNode(true);
+      ghost.classList.add('tab-drag-ghost');
+      ghost.classList.remove('dragging');
+      if (markActive) { ghost.classList.add('active'); ghost.classList.remove('hidden'); }
+      let zoom = (el.offsetWidth > 0 && r.width > 0) ? (r.width / el.offsetWidth) : 1;
+      if (!(zoom > 0.05) || Math.abs(zoom - 1) < 0.01) zoom = 1;
+      ghost.style.width = (r.width / zoom) + 'px';
+      ghost.style.height = (r.height / zoom) + 'px';
+      ghost.style.boxSizing = 'border-box';
+      ghost.style.margin = '0';
+      ghost.style.transformOrigin = 'top left';
+      setGhostPos(ghost, zoom, r.left, r.top);
+      document.body.appendChild(ghost);
+      return { ghost: ghost, zoom: zoom };
+    }
+
+    function setGhostPos(ghost, zoom, left, top) {
+      ghost.style.transform = 'translate3d(' + left + 'px,' + top + 'px,0)' +
+        (zoom && zoom !== 1 ? ' scale(' + zoom + ')' : '');
+    }
+
+    // 拖到列表边缘时自动滚动（侧栏竖向 / 顶栏横向），否则标签或账号一多就拖不到看不见的位置
+    function autoScrollList(listEl, vertical, x, y) {
+      if (!listEl) return false;
+      const r = listEl.getBoundingClientRect();
+      const EDGE = 40;
+      const MAX = 16;
+      if (vertical) {
+        const maxTop = listEl.scrollHeight - listEl.clientHeight;
+        if (maxTop <= 0) return false;
+        // 鼠标远离列表时不滚：全屏遮罩下鼠标可能停在游戏画面任意位置
+        if (y < r.top - 16 || y > r.bottom + 16) return false;
+        let dy = 0;
+        if (y < r.top + EDGE) dy = -Math.ceil((1 - Math.max(0, y - r.top) / EDGE) * MAX);
+        else if (y > r.bottom - EDGE) dy = Math.ceil((1 - Math.max(0, r.bottom - y) / EDGE) * MAX);
+        if (!dy) return false;
+        const before = listEl.scrollTop;
+        listEl.scrollTop = Math.max(0, Math.min(maxTop, before + dy));
+        return listEl.scrollTop !== before;
+      }
+      const maxLeft = listEl.scrollWidth - listEl.clientWidth;
+      if (maxLeft <= 0) return false;
+      if (x < r.left - 16 || x > r.right + 16) return false;
+      let dx = 0;
+      if (x < r.left + EDGE) dx = -Math.ceil((1 - Math.max(0, x - r.left) / EDGE) * MAX);
+      else if (x > r.right - EDGE) dx = Math.ceil((1 - Math.max(0, r.right - x) / EDGE) * MAX);
+      if (!dx) return false;
+      const before = listEl.scrollLeft;
+      listEl.scrollLeft = Math.max(0, Math.min(maxLeft, before + dx));
+      return listEl.scrollLeft !== before;
+    }
+
+    function autoScrollTick() {
+      if (!dragState) return;
+      const st = dragState;
+      if (st.over && st.over.listEl && st.lastX != null) {
+        if (autoScrollList(st.over.listEl, st.over.vertical, st.lastX, st.lastY)) {
+          updateDragAt(st.over.listEl, st.over.vertical, st.lastX, st.lastY);
+        }
+      }
+      if (dragState === st && st.scrollRaf) st.scrollRaf = requestAnimationFrame(autoScrollTick);
+    }
+
+    function ensureAutoScroll() {
+      if (!dragState || dragState.scrollRaf) return;
+      dragState.scrollRaf = requestAnimationFrame(autoScrollTick);
+    }
+
+    function dragListInfo(el) {
+      const listEl = el.parentNode;
+      const vertical = (listEl === tabSidebarList || listEl === accountSidebarList);
+      return { listEl: listEl, vertical: vertical };
+    }
+
+    function setupDragVisuals(st, el, r, markActive) {
+      const cs = window.getComputedStyle(el);
+      const ph = document.createElement('div');
+      ph.className = 'tab-placeholder';
+      ph.style.width = r.width + 'px';
+      ph.style.height = r.height + 'px';
+      ph.style.flex = '0 0 auto';
+      ph.style.margin = cs.margin;
+      ph.style.boxSizing = 'border-box';
+      st.placeholder = ph;
+      const made = makeDragGhost(el, r, markActive);
+      st.ghost = made.ghost;
+      st.ghostZoom = made.zoom;
+      st.ghostW = r.width;
+      st.ghostH = r.height;
+      el.classList.add('dragging');
+    }
+
+    // 指针事件驱动拖动（替代原生 HTML5 拖拽）：
+    // 原生 dragover 会被节流、带系统拖拽门槛，容易「慢半拍」；pointermove 逐帧跟随鼠标，ghost 直接贴手。
+    function bindPointerDrag(el, ignoreSelector, createState) {
+      el.draggable = false;
+      el.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || e.isPrimary === false) return;
+        if (dragState) return;
+        if (e.target && e.target.closest && ignoreSelector && e.target.closest(ignoreSelector)) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const pointerId = e.pointerId;
+        let active = false;
+        let myState = null;
+        let rafPending = 0;
+        let pendingX = 0;
+        let pendingY = 0;
+        const flushMove = function () {
+          rafPending = 0;
+          if (!myState || dragState !== myState) return;
+          updateDragAt(myState.listEl, myState.vertical, pendingX, pendingY);
+        };
+        const onMove = function (ev) {
+          if (ev.pointerId !== pointerId) return;
+          if (!active) {
+            if (Math.abs(ev.clientX - startX) < 4 && Math.abs(ev.clientY - startY) < 4) return;
+            if (dragState) { cleanup(); return; }
+            active = true;
+            createState(el, ev);
+            if (!dragState) { cleanup(); return; }
+            myState = dragState;
+            myState.pointerId = pointerId;
+            pendingX = ev.clientX;
+            pendingY = ev.clientY;
+            document.body.classList.add('drag-active');
+            showDragOverlay();
+            try { getDragOverlay().setPointerCapture(pointerId); } catch (err) {}
+            updateDragAt(myState.listEl, myState.vertical, ev.clientX, ev.clientY);
+            return;
+          }
+          if (!myState || dragState !== myState) return;
+          ev.preventDefault();
+          pendingX = ev.clientX;
+          pendingY = ev.clientY;
+          // 高刷新率鼠标/触控板一秒可能发几百次 pointermove：
+          // 合并到每帧只算一次布局与落点，拖影保持在最新指针位置，快拖也不会卡顿。
+          if (!rafPending) rafPending = requestAnimationFrame(flushMove);
+        };
+        const onUp = function (ev) {
+          if (ev.pointerId !== pointerId) return;
+          cleanup();
+          if (!active) return;
+          dragEndedAt = Date.now();
+          // 松手前先应用最后一帧的指针位置，避免快速拖放时落点停在上一次 rAF 的位置
+          if (myState && dragState === myState) {
+            updateDragAt(myState.listEl, myState.vertical, ev.clientX != null ? ev.clientX : pendingX, ev.clientY != null ? ev.clientY : pendingY);
+          }
+          if (dragState && dragState === myState) {
+            finishDrag();
+            dragState = null;
+          }
+        };
+        const onCancel = function () {
+          cleanup();
+          if (!active) return;
+          dragEndedAt = Date.now();
+          if (dragState && dragState === myState) {
+            const st = dragState;
+            cleanupDragPlaceholder();
+            hideDropLine();
+            hideDragOverlay();
+            dragState = null;
+            if (st.accountId) finishPendingAccountsAfterDrag();
+          }
+        };
+        function cleanup() {
+          if (rafPending) { cancelAnimationFrame(rafPending); rafPending = 0; }
+          document.body.classList.remove('drag-active');
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onUp, true);
+          window.removeEventListener('pointercancel', onCancel, true);
+          window.removeEventListener('blur', onCancel);
+        }
+        window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onCancel, true);
+        window.addEventListener('blur', onCancel);
+      });
+    }
+
     function bindTabDrag(el, tab) {
-      el.draggable = true;
-      el.addEventListener('dragstart', function (e) {
+      bindPointerDrag(el, '.tab-close, .tab-sidebar-close', function (el, e) {
         const r = el.getBoundingClientRect();
-        dragState = { tabId: tab.id, dropped: false, hidePending: true, over: null, preview: null, lastX: e.clientX, lastY: e.clientY, sourceEl: el, placeholder: null, lockedLeft: r.left, lockedTop: r.top };
+        const li = dragListInfo(el);
+        dragState = {
+          tabId: tab.id, dropped: false, hidePending: true, over: null, preview: null,
+          lastX: e.clientX, lastY: e.clientY, sourceEl: el, placeholder: null,
+          lockedLeft: r.left, lockedTop: r.top, ghostZoom: 1, scrollRaf: 0,
+          listEl: li.listEl, vertical: li.vertical
+        };
         dragState.prevActiveEls = Array.prototype.slice.call(document.querySelectorAll('.tab.active, .tab-sidebar-item.active')).filter(function (x) { return x !== el; });
         dragState.prevActiveEls.forEach(function (x) { x.classList.remove('active'); });
         if (!el.classList.contains('active')) { el.classList.add('active'); dragState.sourceActiveAdded = true; }
-        try {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', tab.id);
-          // 原生拖拽图设为透明，改用下面自己画的 ghost，才能把它限制在标签栏内
-          const blank = document.createElement('img');
-          blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-          blank.style.position = 'fixed';
-          blank.style.left = '-10px';
-          blank.style.top = '-10px';
-          blank.style.width = '1px';
-          blank.style.height = '1px';
-          document.body.appendChild(blank);
-          e.dataTransfer.setDragImage(blank, 0, 0);
-          setTimeout(function () { if (blank.parentNode) blank.parentNode.removeChild(blank); }, 0);
-        } catch (err) {}
-        // 插入一个同尺寸占位块，再把原标签隐藏：拖动时其它标签会实时让位
-        const cs = window.getComputedStyle(el);
-        const ph = document.createElement('div');
-        ph.className = 'tab-placeholder';
-        ph.style.width = r.width + 'px';
-        ph.style.height = r.height + 'px';
-        ph.style.flex = '0 0 auto';
-        ph.style.margin = cs.margin;
-        ph.style.boxSizing = 'border-box';
-        dragState.placeholder = ph;
-        // 跟随鼠标的 ghost（只允许在标签栏矩形内移动）
-        const ghost = el.cloneNode(true);
-        ghost.classList.add('tab-drag-ghost');
-        ghost.classList.add('active');
-        ghost.classList.remove('hidden', 'dragging');
-        ghost.style.width = r.width + 'px';
-        ghost.style.height = r.height + 'px';
-        ghost.style.left = r.left + 'px';
-        ghost.style.top = r.top + 'px';
-        ghost.style.boxSizing = 'border-box';
-        ghost.style.margin = '0';
-        document.body.appendChild(ghost);
-        dragState.ghost = ghost;
-        dragState.ghostW = r.width;
-        dragState.ghostH = r.height;
+        setupDragVisuals(dragState, el, r, true);
         dragState.grabDX = e.clientX - r.left;
         dragState.grabDY = e.clientY - r.top;
-        el.classList.add('dragging');
-      });
-      el.addEventListener('dragend', function (e) {
-        el.classList.remove('dragging');
-        cleanupDragPlaceholder();
-        hideDropLine();
-        const st = dragState;
-        dragState = null;
-        if (!st || st.dropped) return;
-        // 偶尔 drop 事件没触发：只要最终位置还在标签栏里，就按最后预览的位置排序；栏外松手则不动
-        if (st.over) {
-          const r = st.over.rect;
-          const fx = (e && typeof e.clientX === 'number') ? e.clientX : st.lastX;
-          const fy = (e && typeof e.clientY === 'number') ? e.clientY : st.lastY;
-          if (fx >= r.left && fx <= r.right && fy >= r.top && fy <= r.bottom) {
-            reorderTab(st.tabId, (st.preview && st.preview.listEl === st.over.listEl) ? st.preview.idx : st.over.idx);
-            if (activeTabId !== st.tabId) switchTab(st.tabId);
-          }
-        }
-
       });
     }
 
     function cleanupDragPlaceholder() {
       const st = dragState;
       if (!st) return;
+      document.body.classList.remove('drag-active');
+      if (st.scrollRaf) { cancelAnimationFrame(st.scrollRaf); st.scrollRaf = 0; }
       if (st.placeholder && st.placeholder.parentNode) st.placeholder.parentNode.removeChild(st.placeholder);
-      if (st.sourceEl) st.sourceEl.style.display = '';
+      if (st.sourceEl) {
+        st.sourceEl.style.display = '';
+        st.sourceEl.classList.remove('dragging');
+      }
       st.placeholder = null;
       if (st.ghost && st.ghost.parentNode) st.ghost.parentNode.removeChild(st.ghost);
       hideDragOverlay();
@@ -2570,17 +2928,20 @@
           left = Math.max(lr.left, Math.min(left, lr.right - dragState.ghostW));
           top = dragState.lockedTop != null ? dragState.lockedTop : lr.top;
         }
-        dragState.ghost.style.left = left + 'px';
-        dragState.ghost.style.top = top + 'px';
+        setGhostPos(dragState.ghost, dragState.ghostZoom, left, top);
       }
       // 鼠标在栏外时 computeDropIndex 会自然夹到第一/最后，拖动不会中断
       const info = computeDropIndex(listEl, vertical, clientX, clientY);
       dragState.lastX = clientX;
       dragState.lastY = clientY;
       dragState.over = { listEl: listEl, vertical: vertical, idx: info.idx, rect: info.rect };
+      ensureAutoScroll();
       if (dragState.placeholder && dragState.placeholder.parentNode === listEl) {
-        listEl.insertBefore(dragState.placeholder, info.items[info.idx] || null);
-        dragState.preview = { listEl: listEl, idx: info.idx };
+        // 落点没变就不重复挪 DOM / 触发布局，减少每帧开销（指针拖拽时更跟手）
+        if (!dragState.preview || dragState.preview.listEl !== listEl || dragState.preview.idx !== info.idx) {
+          listEl.insertBefore(dragState.placeholder, info.items[info.idx] || null);
+          dragState.preview = { listEl: listEl, idx: info.idx };
+        }
         hideDropLine();
       } else {
         showDropLine(listEl, vertical, info);
@@ -2592,10 +2953,11 @@
       const st = dragState;
       st.dropped = true;
       dragEndedAt = Date.now();
-      const idx = st.preview ? st.preview.idx : (st.over ? st.over.idx : 0);
+      const idx = st.preview ? st.preview.idx : (st.over ? st.over.idx : null);
       cleanupDragPlaceholder();
       hideDropLine();
       hideDragOverlay();
+      if (idx == null) { finishPendingAccountsAfterDrag(); return; }
       if (st.accountId) {
         reorderAccount(st.accountId, idx);
       } else {
@@ -2664,85 +3026,46 @@
       // 拖拽期间主进程可能广播过账号变化，结束后补一次刷新
       if (accountsRenderPending) {
         accountsRenderPending = false;
+        pendingAccountsUpdate = null;
+        try { window.gameAPI.getAccounts(); } catch (e) {}
+      }
+    }
+
+    // 拖拽被取消（Esc / 松在列表外）时，把拖拽期间暂存的账号列表补应用掉，避免更新丢失
+    function finishPendingAccountsAfterDrag() {
+      if (!accountsRenderPending) return;
+      accountsRenderPending = false;
+      if (pendingAccountsUpdate) {
+        accounts = pendingAccountsUpdate;
+        pendingAccountsUpdate = null;
+        renderAccountSidebar();
+      } else {
         try { window.gameAPI.getAccounts(); } catch (e) {}
       }
     }
 
     function bindAccountDrag(el, account) {
       if (!account || account.id === undefined || account.id === null) return;
-      el.draggable = true;
       // 按钮 / 下拉框不参与拖拽，避免影响点击和选择区服
-      Array.prototype.forEach.call(el.querySelectorAll('button, select, input'), function (c) {
-        try { c.setAttribute('draggable', 'false'); } catch (e) {}
-      });
-      el.addEventListener('dragstart', function (e) {
+      bindPointerDrag(el, 'button, select, input, textarea, a', function (el, e) {
         const r = el.getBoundingClientRect();
+        const li = dragListInfo(el);
         dragState = {
           accountId: String(account.id), dropped: false, hidePending: true,
           over: null, preview: null, lastX: e.clientX, lastY: e.clientY,
-          sourceEl: el, placeholder: null, lockedLeft: r.left, lockedTop: r.top
+          sourceEl: el, placeholder: null, lockedLeft: r.left, lockedTop: r.top,
+          ghostZoom: 1, scrollRaf: 0, listEl: li.listEl, vertical: li.vertical
         };
-        try {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', String(account.id));
-          const blank = document.createElement('img');
-          blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-          blank.style.position = 'fixed';
-          blank.style.left = '-10px';
-          blank.style.top = '-10px';
-          blank.style.width = '1px';
-          blank.style.height = '1px';
-          document.body.appendChild(blank);
-          e.dataTransfer.setDragImage(blank, 0, 0);
-          setTimeout(function () { if (blank.parentNode) blank.parentNode.removeChild(blank); }, 0);
-        } catch (err) {}
-        const cs = window.getComputedStyle(el);
-        const ph = document.createElement('div');
-        ph.className = 'tab-placeholder';
-        ph.style.width = r.width + 'px';
-        ph.style.height = r.height + 'px';
-        ph.style.flex = '0 0 auto';
-        ph.style.margin = cs.margin;
-        ph.style.boxSizing = 'border-box';
-        dragState.placeholder = ph;
-        const ghost = el.cloneNode(true);
-        ghost.classList.add('tab-drag-ghost');
-        ghost.style.width = r.width + 'px';
-        ghost.style.height = r.height + 'px';
-        ghost.style.left = r.left + 'px';
-        ghost.style.top = r.top + 'px';
-        ghost.style.boxSizing = 'border-box';
-        ghost.style.margin = '0';
-        document.body.appendChild(ghost);
-        dragState.ghost = ghost;
-        dragState.ghostW = r.width;
-        dragState.ghostH = r.height;
+        setupDragVisuals(dragState, el, r, false);
         dragState.grabDX = e.clientX - r.left;
         dragState.grabDY = e.clientY - r.top;
-        el.classList.add('dragging');
-      });
-      el.addEventListener('dragend', function (e) {
-        dragEndedAt = Date.now();
-        el.classList.remove('dragging');
-        cleanupDragPlaceholder();
-        hideDropLine();
-        const st = dragState;
-        dragState = null;
-        if (!st || st.dropped) return;
-        if (st.over) {
-          const r = st.over.rect;
-          const fx = (e && typeof e.clientX === 'number') ? e.clientX : st.lastX;
-          const fy = (e && typeof e.clientY === 'number') ? e.clientY : st.lastY;
-          if (fx >= r.left && fx <= r.right && fy >= r.top && fy <= r.bottom) {
-            reorderAccount(st.accountId, (st.preview && st.preview.idx != null) ? st.preview.idx : st.over.idx);
-          }
-        }
       });
     }
 
-    bindDropZone(tabSidebarList, true);
-    bindDropZone(tabsList, false);
-    bindDropZone(accountSidebarList, true);
+    // 指针事件接管拖动，不再需要 dragover/drop 落区（保留空函数避免外部引用报错）
+
+    // 拖动完全由 pointer 事件驱动（bindPointerDrag），无需原生 drop 区
+
 
     function setTabDisplayMode(mode, persist) {
       tabDisplayMode = (mode === 'taskbar') ? 'taskbar' : 'sidebar';
@@ -2966,6 +3289,7 @@
     });
 
     tabSidebarList.addEventListener('click', (e) => {
+      if (Date.now() - dragEndedAt < 250) return;
       const target = e.target;
       const item = target.closest('.tab-sidebar-item');
       if (!item) return;
@@ -2988,6 +3312,7 @@
     });
 
     tabsList.addEventListener('click', (e) => {
+      if (Date.now() - dragEndedAt < 250) return;
       const target = e.target;
       const tabEl = target.closest('.tab');
       if (!tabEl) return;
@@ -3003,7 +3328,12 @@
     // 变速：面板按钮组 / 顶栏下拉，二者共用同一份状态
     function formatSpeed(v) { return (Math.abs(v - 0.5) < 1e-6) ? '0.5x' : (v + 'x'); }
     function syncSpeedUI(v) {
+      const prevSpeed = currentSpeed;
       currentSpeed = Number(v) || 1;
+      if (speedUiReady && Math.abs(prevSpeed - currentSpeed) > 1e-6) {
+        showHudToast('倍速 ' + formatSpeed(currentSpeed));
+      }
+      speedUiReady = true;
       if (moreSpeedVal) moreSpeedVal.textContent = formatSpeed(currentSpeed);
       if (moreSpeedBtns) {
         Array.prototype.forEach.call(moreSpeedBtns.querySelectorAll('button[data-speed]'), function (b) {
@@ -3073,6 +3403,7 @@
     function toggleMute() {
       isMuted = !isMuted;
       syncMuteLabel();
+      showHudToast(isMuted ? '已静音' : '已取消静音');
 
       // 更新所有标签的静音状态
       tabs.forEach(tab => {
@@ -3123,13 +3454,37 @@
 
     function applyShortcutList(list) {
       const map = {};
+      gameShortcutItems = [];
       (list || []).forEach(function (item) {
-        if (item && item.id) map[item.id] = item.chord;
+        if (!item || !item.id) return;
+        map[item.id] = item.chord;
+        gameShortcutItems.push(item);
       });
       gameShortcuts = map;
     }
     function sc(id, fallback) {
       return gameShortcuts[id] || fallback;
+    }
+
+    // 操作说明里的快捷键清单：与启动器「设置 → 快捷键 → 设置」同一份数据（可改 + 固定）
+    function shortcutHelpHtml() {
+      const groups = gameShortcutGroups.length ? gameShortcutGroups : ['标签与账号', '窗口'];
+      let html = '<div class="help-sec"><div class="help-desc">灰色「固定」不可修改；其余可在启动器「设置 → 快捷键 → 设置」里改。</div></div>';
+      groups.forEach(function (g) {
+        const acts = gameShortcutItems.filter(function (it) { return (it.group || '窗口') === g; });
+        const fixes = gameShortcutFixed.filter(function (it) { return it.group === g; });
+        if (!acts.length && !fixes.length) return;
+        html += '<div class="help-sec"><div class="help-sec-title">' + escapeHtml(g) + '</div>';
+        acts.forEach(function (it) {
+          html += '<div class="help-kv"><kbd>' + escapeHtml(it.chord || '') + '</kbd><span>' + escapeHtml(it.label || '') + '</span></div>';
+        });
+        fixes.forEach(function (it) {
+          html += '<div class="help-kv fixed"><kbd>' + escapeHtml(it.keys || '') + '</kbd><span>' +
+            escapeHtml(it.label || '') + '<em class="help-fixed-tag">固定</em></span></div>';
+        });
+        html += '</div>';
+      });
+      return html;
     }
 
     // 更多菜单
@@ -3141,32 +3496,7 @@
       mask.innerHTML =
         '<div class="help-card">' +
           '<div class="help-head"><span>操作说明</span><button class="help-close" id="helpClose">&#10005;</button></div>' +
-          '<div class="help-body">' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">标签栏<kbd>' + sc('toggle-tabs', 'Alt+L') + '</kbd></div>' +
-              '<div class="help-desc">点顶部 ☰ 打开；拖动标签可排序。快捷键可在「设置 → 快捷键」修改。</div>' +
-              '<div class="help-kv"><kbd>Alt+1~9</kbd><span>切换到对应标签（固定）</span></div>' +
-              '<div class="help-kv"><kbd>' + sc('next-tab', 'Ctrl+Tab') + '</kbd><span>下一个标签（' + sc('prev-tab', 'Ctrl+Shift+Tab') + ' 上一个）</span></div>' +
-              '<div class="help-kv"><kbd>' + sc('new-tab', 'Ctrl+T') + '</kbd><span>新建标签</span></div>' +
-              '<div class="help-kv"><kbd>' + sc('close-tab', 'Ctrl+W') + '</kbd><span>关闭当前标签</span></div>' +
-            '</div>' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">账号<kbd>' + sc('toggle-accounts', 'Alt+A') + '</kbd></div>' +
-              '<div class="help-desc">点顶部 👤 打开；登录一次会自动记住凭证。同一个 QQ 进过多个区时，每个区会单独保存为一条账号，一键启动会把所有区服一起打开。</div>' +
-              '<div class="help-desc">账号卡片可以直接上下拖动调整顺序，拖动结果会自动保存。</div>' +
-            '</div>' +
-            '<div class="help-sec">' +
-              '<div class="help-sec-title">窗口</div>' +
-              '<div class="help-kv"><kbd>F11</kbd><span>全屏 / 退出全屏</span></div>' +
-              '<div class="help-kv"><kbd>F5</kbd><span>刷新（保留登录状态）</span></div>' +
-              '<div class="help-kv"><kbd>' + sc('mute', 'Alt+M') + '</kbd><span>静音 / 取消静音</span></div>' +
-              '<div class="help-kv"><kbd>F9</kbd><span>老板键：隐藏 / 还原游戏窗口（也可 Ctrl+Shift+B）</span></div>' +
-              '<div class="help-kv"><kbd>Ctrl+← / →</kbd><span>降低 / 提高窗口透明度</span></div>' +
-              '<div class="help-kv"><kbd>Ctrl+↑ / ↓</kbd><span>提高 / 降低变速档位</span></div>' +
-              '<div class="help-kv"><kbd>' + sc('more', 'Alt+S') + '</kbd><span>打开更多侧边栏</span></div>' +
-              '<div class="help-kv"><kbd>Esc</kbd><span>关闭弹层 / 菜单 / 侧边栏；全部关闭后再按会转给游戏关闭内部窗口</span></div>' +
-            '</div>' +
-          '</div>' +
+          '<div class="help-body">' + shortcutHelpHtml() + '</div>' +
         '</div>';
       document.body.appendChild(mask);
       const close = () => { const el = document.getElementById('helpModal'); if (el) el.remove(); };
@@ -3215,6 +3545,7 @@
     // 窗口透明度（只作用于当前游戏窗口；保存为下次开窗默认值）
     function setOpacityUI(pct) {
       const v = Math.max(10, Math.min(100, Math.round(Number(pct) || 100)));
+      lastOpacityPct = v;
       if (opacityRange) opacityRange.value = String(v);
       if (opacityVal) opacityVal.textContent = v + '%';
     }
@@ -3222,6 +3553,9 @@
       opacityRange.addEventListener('input', function () {
         const v = Math.max(10, Math.min(100, parseInt(this.value, 10) || 100));
         if (opacityVal) opacityVal.textContent = v + '%';
+        opacitySliderBusy = true;
+        clearTimeout(opacitySliderTimer);
+        opacitySliderTimer = setTimeout(function () { opacitySliderBusy = false; }, 450);
         try { window.gameAPI.setGameOpacity(v); } catch (e) {}
       });
     }
@@ -3337,9 +3671,10 @@
 
     // IPC 事件监听
     ipcRenderer.on('accounts-update', (event, accountList) => {
-      // 拖拽过程中重渲染会让拖动源脱离 DOM，导致落点错误：延后到拖拽结束
+      // 拖拽过程中重渲染会让拖动源脱离 DOM，导致落点错误：暂存最新列表，拖拽结束后再应用
       if (dragState && dragState.accountId) {
         accountsRenderPending = true;
+        pendingAccountsUpdate = accountList || [];
         return;
       }
       accounts = accountList || [];
@@ -3364,8 +3699,10 @@
     });
 
     ipcRenderer.on('mute-update', (event, muted) => {
+      const changed = !!muted !== isMuted;
       isMuted = !!muted;
       syncMuteLabel();
+      if (changed) showHudToast(isMuted ? '已静音' : '已取消静音');
     });
 
     ipcRenderer.on('volume-update', (event, volume) => {
@@ -3407,13 +3744,20 @@
 
     // 窗口透明度变化（主进程统一下发）
     ipcRenderer.on('opacity-state', (event, pct) => {
+      const prev = lastOpacityPct;
       setOpacityUI(pct);
+      if (prev !== null && prev !== lastOpacityPct && !opacitySliderBusy) {
+        showHudToast('窗口透明度 ' + lastOpacityPct + '%');
+      }
     });
 
     ipcRenderer.on('fullscreen-changed', (event, on) => {
+      const was = lastFullscreenState;
+      lastFullscreenState = !!on;
       document.body.classList.toggle('fullscreen', !!on);
       applyUiScaleVars();
       syncGuestResize();
+      if (was !== null && was !== !!on) showHudToast(on ? '已进入全屏' : '已退出全屏');
     });
 
     // 最大化 ≠ 全屏：最大化保留工具栏、任务栏可见；全屏才隐藏工具栏
@@ -3421,6 +3765,7 @@
       const s = state || {};
       const fs = !!s.fullscreen;
       const max = !!s.maximized && !fs;
+      lastFullscreenState = fs;
       document.body.classList.toggle('fullscreen', fs);
       document.body.classList.toggle('maximized', max);
       const btn = document.getElementById('btn-max');
@@ -3445,6 +3790,8 @@
       currentGame = data.game;
       accounts = data.accounts || [];
       applyShortcutList(data.shortcuts);
+      gameShortcutFixed = Array.isArray(data.shortcutFixed) ? data.shortcutFixed : [];
+      gameShortcutGroups = Array.isArray(data.shortcutGroups) ? data.shortcutGroups : [];
       renderConfig = normalizeRenderConfig(data.renderConfig);
       flashQuality = normalizeFlashQuality(data.flashQuality);
       uiScale = Math.max(1, Number(data.uiScale) || 1);
@@ -3749,25 +4096,27 @@
         }
         if (openSidebar) { setSidebar(null); return; }
         if (dragState) {
+          const wasAccountDrag = !!dragState.accountId;
           cleanupDragPlaceholder();
           hideDropLine();
           hideDragOverlay();
           dragState = null;
+          if (wasAccountDrag) finishPendingAccountsAfterDrag();
           return;
         }
         forwardEscapeToGame();
         return;
       }
 
-      if (action === 'new-tab') { addTab(); return; }
-      if (action === 'close-tab') { if (activeTabId) removeTab(activeTabId); return; }
+      if (action === 'new-tab') { addTab(); showHudToast('已新建标签'); return; }
+      if (action === 'close-tab') { if (activeTabId) removeTab(activeTabId); showHudToast('已关闭当前标签'); return; }
       if (action === 'next-tab') { cycleTab(1); return; }
       if (action === 'prev-tab') { cycleTab(-1); return; }
-      if (action === 'toggle-tabs') { setSidebar('tabs'); return; }
-      if (action === 'toggle-accounts') { setSidebar('accounts'); return; }
-      if (action === 'refresh') { try { window.gameAPI.refreshPage(); } catch (err) {} return; }
+      if (action === 'toggle-tabs') { setSidebar('tabs'); showHudToast(openSidebar === 'tabs' ? '标签栏已显示' : '标签栏已隐藏'); return; }
+      if (action === 'toggle-accounts') { setSidebar('accounts'); showHudToast(openSidebar === 'accounts' ? '账号栏已显示' : '账号栏已隐藏'); return; }
+      if (action === 'refresh') { try { window.gameAPI.refreshPage(); } catch (err) {} showHudToast('已刷新当前标签'); return; }
       if (action === 'mute') { toggleMute(); return; }
-      if (action === 'more') { setSidebar('more'); return; }
+      if (action === 'more') { setSidebar('more'); showHudToast(openSidebar === 'more' ? '更多面板已打开' : '更多面板已关闭'); return; }
       if (action === 'fullscreen') { ipcRenderer.send('toggle-fullscreen'); return; }
       if (action === 'close-window') { try { window.gameAPI.closeWindow(); } catch (err) {} }
     });
@@ -3797,6 +4146,25 @@
       if (typeof c.isDark === 'boolean') {
         root.style.colorScheme = c.isDark ? 'dark' : 'light';
       }
+      // Liquid Glass 材质：按主题明暗切换为浅色/深色玻璃，避免暗色主题下出现白底白字
+      const dark = c.isDark === true;
+      root.style.setProperty('--glass', dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)');
+      root.style.setProperty('--glassStrong', dark ? 'rgba(255,255,255,0.13)' : 'rgba(255,255,255,0.86)');
+      root.style.setProperty('--glassActive', dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.94)');
+      root.style.setProperty('--glassBorder', dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.8)');
+      root.style.setProperty('--glassHi', dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.88)');
+      root.style.setProperty('--glassShadow', dark ? 'rgba(0,0,0,0.42)' : 'rgba(15,23,42,0.08)');
+      root.style.setProperty('--glassShadowDeep', dark ? 'rgba(0,0,0,0.55)' : 'rgba(15,23,42,0.14)');
+      root.style.setProperty('--glassChip', dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,120,128,0.12)');
+      root.style.setProperty('--glassChipHover', dark ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.2)');
+      root.style.setProperty('--toolbarGlass1', dark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.84)');
+      root.style.setProperty('--toolbarGlass2', dark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.58)');
+      root.style.setProperty('--sidebarGlass', dark ? 'rgba(22,28,38,0.80)' : 'rgba(255,255,255,0.72)');
+      root.style.setProperty('--helpGlass', dark ? 'rgba(24,30,40,0.88)' : 'rgba(255,255,255,0.86)');
+      root.style.setProperty('--overlayMask', dark ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.22)');
+      root.style.setProperty('--hoverTint', dark ? 'rgba(255,255,255,0.08)' : 'rgba(120,120,128,0.1)');
+      root.style.setProperty('--segTrack', dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,120,128,0.12)');
+      root.style.setProperty('--segActive', dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.94)');
     }
 
     // 页面加载完成后请求游戏信息

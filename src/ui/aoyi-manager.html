@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <title>隐藏设置</title>
 <style>
+  * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
   :root {
     --bg: linear-gradient(160deg,#d6f5ec 0%,#e6fbf4 100%);
     --panel: rgba(255,255,255,0.88);
@@ -109,8 +111,7 @@
   .filelist::-webkit-scrollbar { width: 0; height: 0; }
   .filelist div { padding: 2px 0; font-size: 11px; color: var(--text); word-break: break-all; }
   code { background: rgba(13,148,136,.08); border: 1px solid var(--border); border-radius: 4px; padding: 0 3px; }
-  .resource-title { font-size: 14px; font-weight: 600; }
-  .resource-sub { margin-top: 3px; color: var(--sub); font-size: 12px; line-height: 1.7; }
+
   #toast {
     position: fixed; right: 16px; bottom: 14px;
     padding: 7px 12px; border-radius: 8px;
@@ -130,6 +131,18 @@
 
   <main>
     <div class="card">
+      <div class="loaded">
+        <div class="big" id="flashTitle">Flash 插件</div>
+        <div class="row">
+          <button class="btn primary" id="btnFlashImport">导入 Flash DLL</button>
+          <button class="btn danger" id="btnFlashRemove" style="display:none">移除导入</button>
+        </div>
+      </div>
+      <div class="msg" id="flashMsg"></div>
+    </div>
+
+
+    <div class="card" style="margin-top:14px">
       <div id="emptyView" class="empty">
         <div class="big">还没有导入奥义视频</div>
         <button class="btn primary" id="btnImportEmpty">导入 ZIP</button>
@@ -147,6 +160,7 @@
       <div class="msg" id="msg"></div>
     </div>
   </main>
+
 
   <div id="toast"></div>
 
@@ -259,7 +273,64 @@
   $('btnMin').onclick = () => ipcRenderer.send('aoyi-window-minimize');
   $('btnClose').onclick = () => ipcRenderer.send('aoyi-window-close');
 
+  // ---------- Flash 插件 ----------
+  function setFlashMsg(text, type) {
+    const el = $('flashMsg');
+    el.textContent = text || '';
+    el.className = 'msg' + (type ? ' ' + type : '');
+  }
+  function renderFlashStatus(st) {
+    if (!st) return;
+    const builtin = st.builtinVersion || '34.0.0.376';
+    let title = 'Flash 插件：国内版 ' + builtin + (st.imported ? '' : '（默认）');
+    if (st.imported) title += '　·　国际版 ' + st.imported.version + '（已导入）';
+    if (st.importedStale) title = 'Flash 插件：导入文件已丢失，请重新导入';
+    $('flashTitle').textContent = title;
+    $('btnFlashRemove').style.display = st.imported ? '' : 'none';
+  }
+
+
+  async function refreshFlash() {
+    try {
+      const st = await ipcRenderer.invoke('flash-status');
+      renderFlashStatus(st);
+    } catch (e) {
+      setFlashMsg('读取 Flash 状态失败：' + e.message, 'err');
+    }
+  }
+  ipcRenderer.on('flash-options', (e, st) => renderFlashStatus(st));
+
+  $('btnFlashImport').onclick = async () => {
+    setFlashMsg('正在导入…');
+    try {
+      const r = await ipcRenderer.invoke('flash-import');
+      if (r && r.canceled) { setFlashMsg('已取消'); return; }
+      if (!r || !r.ok) throw new Error((r && r.error) || '导入失败');
+      setFlashMsg('已导入国际版 ' + r.version + '，去主设置切换并重启', 'ok');
+
+
+      toast('Flash ' + r.version + ' 已导入');
+      refreshFlash();
+    } catch (e) {
+      setFlashMsg('导入失败：' + e.message, 'err');
+    }
+  };
+  $('btnFlashRemove').onclick = async () => {
+    if (!confirm('确定移除已导入的 Flash 插件？移除后会用回内置 34.0.0.376。')) return;
+    try {
+      const r = await ipcRenderer.invoke('flash-remove');
+      if (!r || !r.ok) throw new Error((r && r.error) || '移除失败');
+      setFlashMsg('已移除导入的 Flash 插件', 'ok');
+      toast('已移除');
+      refreshFlash();
+    } catch (e) {
+      setFlashMsg('移除失败：' + e.message, 'err');
+    }
+  };
+  refreshFlash();
+
   refresh();
+
 </script>
 </body>
 </html>

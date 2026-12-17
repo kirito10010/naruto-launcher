@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <title>小游戏</title>
 <style>
-  * { margin:0; padding:0; box-sizing:border-box; }
+  * { margin:0; padding:0; box-sizing:border-box; scrollbar-width:none; -ms-overflow-style:none; }
+  *::-webkit-scrollbar { width:0 !important; height:0 !important; display:none !important; }
   /* 去掉 Chromium 默认焦点环（跟随系统强调色，会残留成黄框） */
   button:focus, button:focus-visible, select:focus { outline:none; }
   :root {
@@ -40,11 +41,19 @@
   .nbtn:hover:not(:disabled) { background:var(--btnHover); }
   .nbtn:disabled { opacity:.32; cursor:default; }
   .tabs {
-    flex:1; min-width:0; height:32px;
+    flex: 0 1 auto; min-width: 0; height: 32px;
     display:flex; align-items:flex-end; gap:4px;
     overflow-x:auto; overflow-y:hidden; padding:0 2px;
   }
   .tabs::-webkit-scrollbar { display:none; width:0; height:0; }
+  /* 标签后面的空白区：窗口拖动把手（标签条本身是 no-drag，会把整条工具栏吃满，
+     之前没有这块区域导致 4399 窗口没法拖动） */
+  .tabs-fill {
+    flex: 1 1 0; min-width: 40px; align-self: stretch;
+    -webkit-app-region: drag;
+  }
+
+
   .tab {
     flex:0 0 auto; min-width:90px; max-width:180px; height:28px;
     display:flex; align-items:center; gap:4px;
@@ -73,13 +82,8 @@
     font-size:17px; line-height:1; cursor:pointer;
   }
   .tab-add:hover { background:var(--btnHover); color:var(--text); }
-  .mode {
-    flex:0 0 auto; height:26px; max-width:104px;
-    border:1px solid var(--border); border-radius:7px;
-    background:var(--bg1); color:var(--text);
-    font-size:11px; padding:0 4px; cursor:pointer;
-  }
   .ctrls { display:flex; gap:2px; flex:0 0 auto; }
+
   .cbtn {
     width:34px; height:30px; border:none; border-radius:8px; background:transparent;
     color:var(--text); font-size:13px; cursor:pointer; transition:background .15s, color .15s;
@@ -104,13 +108,11 @@
       <button class="nbtn" id="btnHome" title="回到首页">&#8962;</button>
     </div>
     <div class="tabs" id="tabs"></div>
+    <div class="tabs-fill" id="tabsFill" title="拖动窗口"></div>
     <button class="tab-add" id="btnNewTab" title="新标签">+</button>
-    <select class="mode" id="winMode" title="站点打开新窗口时">
-      <option value="follow">跟随网站</option>
-      <option value="tab">新标签</option>
-      <option value="current">当前标签</option>
-    </select>
+
     <div class="ctrls">
+
       <button class="cbtn" id="btnMin" title="最小化">&#8211;</button>
       <button class="cbtn" id="btnMax" title="最大化">&#9744;</button>
       <button class="cbtn close" id="btnClose" title="关闭">&#10005;</button>
@@ -123,14 +125,13 @@
 
     const wrapEl = document.getElementById('wrap');
     const tabsEl = document.getElementById('tabs');
-    const winModeEl = document.getElementById('winMode');
     const btnBack = document.getElementById('btnBack');
     const btnForward = document.getElementById('btnForward');
 
-    let profile = { id: 'plain', title: '小游戏', home: '', newWindow: 'follow', supportsNewWindowMode: false };
-    let launcherId = 'plain';
-    let newWindowMode = 'follow';
+    let profile = { id: 'plain', title: '小游戏', home: '' };
     let tabs = [];
+
+
     let activeId = null;
     let tabSeq = 0;
     let initialized = false;
@@ -138,27 +139,20 @@
     let dragMoved = false;
     let dragStartX = 0;
 
-    function normalizeMode(v) {
-      return (v === 'tab' || v === 'current') ? v : 'follow';
-    }
-
     function normalizeProfile(p, game) {
       const base = {
         id: 'plain',
         title: (game && game.name) || '小游戏',
-        home: (game && game.url) || '',
-        newWindow: 'follow',
-        supportsNewWindowMode: false
+        home: (game && game.url) || ''
       };
       if (!p || typeof p !== 'object') return base;
       return {
         id: p.id || base.id,
         title: p.title || base.title,
-        home: p.home || base.home,
-        newWindow: normalizeMode(p.newWindow || base.newWindow),
-        supportsNewWindowMode: p.supportsNewWindowMode === true
+        home: p.home || base.home
       };
     }
+
 
     function safeUrl(wv) {
       try { return wv.getURL() || ''; } catch (e) { return ''; }
@@ -320,20 +314,14 @@
       tabs.sort(function (a, b) { return order.indexOf(a.id) - order.indexOf(b.id); });
     }
 
+    // 站点要开新窗口时：一律在启动器里开新标签（不再提供「当前标签 / 跟随网站」的切换）
     function handleNewWindow(tab, url, disposition) {
       const target = String(url || '');
       if (!/^https?:\/\//i.test(target)) return;
       const d = String(disposition || 'default').toLowerCase();
-      let openNew;
-      if (newWindowMode === 'tab') openNew = true;
-      else if (newWindowMode === 'current') openNew = false;
-      else openNew = d !== 'save-to-disk' && d !== 'other';
-      if (openNew) {
-        createTab(target, { activate: d !== 'background-tab' });
-      } else if (tab && tab.webview) {
-        try { tab.webview.loadURL(target); } catch (e) { /* ignore */ }
-      }
+      createTab(target, { activate: d !== 'background-tab' });
     }
+
 
     function bindGuest(tab) {
       const wv = tab.webview;
@@ -382,7 +370,12 @@
       const id = 't' + (++tabSeq);
       const wv = document.createElement('webview');
       wv.setAttribute('plugins', '');
-      wv.setAttribute('allowpopups', '');
+      // 不设 allowpopups：页面 window.open 不会再弹出一个独立窗口（4399 小游戏点「开始游戏」时会），
+      // 改由下面的 new-window 处理在启动器内开新标签。
+
+      // 与游戏窗口一致：画质补丁也覆盖 4399 / 纯网页窗口的 Flash
+      // （nodeIntegrationInSubFrames 由主进程 will-attach-webview 设置，属性串里写无效）
+      wv.setAttribute('preload', new URL('flash-tune-preload.js', document.baseURI).href);
       wv.setAttribute('webpreferences', 'allowRunningInsecureContent=yes,webSecurity=no,nativeWindowOpen=no,backgroundThrottling=no');
       wv.className = 'hidden';
       wrapEl.appendChild(wv);
@@ -476,31 +469,16 @@
       });
     }
 
-    function initWinMode() {
-      if (!winModeEl) return;
-      if (!profile.supportsNewWindowMode) {
-        winModeEl.style.display = 'none';
-        return;
-      }
-      winModeEl.style.display = '';
-      winModeEl.value = newWindowMode;
-      if (winModeEl.options[0]) {
-        winModeEl.options[0].textContent = profile.id === '4399' ? '跟随 4399' : '跟随网站';
-      }
-    }
-
     ipcRenderer.on('game-info', function (e, data) {
       if (initialized) return;
       initialized = true;
       const game = (data && data.game) || {};
       profile = normalizeProfile(data && data.launcherProfile, game);
-      launcherId = (data && data.launcherId) || profile.id || 'plain';
-      const prefs = (data && data.launcherPrefs) || {};
-      newWindowMode = normalizeMode(prefs.newWindow || profile.newWindow);
-      initWinMode();
       document.title = profile.title;
       createTab(profile.home || game.url, { activate: true });
     });
+
+
 
     ipcRenderer.on('theme-update', function (e, c) { applyTheme(c); });
 
@@ -541,11 +519,10 @@
     document.getElementById('btnMin').onclick = function () { ipcRenderer.send('min-window'); };
     document.getElementById('btnMax').onclick = function () { ipcRenderer.send('max-window'); };
     document.getElementById('btnClose').onclick = function () { ipcRenderer.send('close-window'); };
-
-    winModeEl.addEventListener('change', function () {
-      newWindowMode = normalizeMode(winModeEl.value);
-      try { ipcRenderer.send('set-launcher-pref', launcherId, 'newWindow', newWindowMode); } catch (e) { /* ignore */ }
-    });
+    // 标签后的空白区是拖动把手，双击同系统标题栏：最大化 / 还原
+    const tabsFillEl = document.getElementById('tabsFill');
+    if (tabsFillEl) tabsFillEl.addEventListener('dblclick', function () { ipcRenderer.send('max-window'); });
   </script>
+
 </body>
 </html>

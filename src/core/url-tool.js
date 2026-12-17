@@ -375,7 +375,8 @@ function renderHtml(ctx, theme) {
   };
   const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><title>网址调试</title><style>
-*{margin:0;padding:0;box-sizing:border-box}
+*{margin:0;padding:0;box-sizing:border-box;scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}
 :root{--bg:${th.bg};--panel:${th.panel};--line:${th.line};--text:${th.text};--dim:${th.dim};--accent:${th.accent};--accentText:${th.accentText};--ok:#16a34a;--bad:#dc2626}
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Microsoft YaHei',Consolas,sans-serif;font-size:13px}
 body{display:flex;flex-direction:column}

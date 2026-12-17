@@ -53,7 +53,51 @@ const blocklist = require('./src/core/blocklist');
 
 
 
+// ========== 单实例锁（主实例） ==========
+// 必须在数据目录迁移 / 删除旧目录之前拿到：否则启动器运行中再双击图标时，
+// 第二个实例也会执行 resolveStartup（复制/删目录），和正在用数据的第一个实例撞车。
+// 导出子进程（--export 等）不建窗口、要能独立运行，不能被锁拦掉。
+const IS_EXPORT_CHILD = ['--export', '--dump-capture', '--export-quiz', '--export-miao',
+  '--export-shop', '--export-goal', '--export-caiqi', '--export-battlefield']
+  .some((a) => process.argv.includes(a));
+if (!IS_EXPORT_CHILD) {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock();
+  if (!gotSingleInstanceLock) {
+    app.quit();
+    return;
+  }
+  app.on('second-instance', () => {
+    // 重复启动时，把已有窗口唤到前台（启动器已关闭则重建）
+    showLauncherWindow();
+  });
+}
+
+// ========== 数据目录（设置里可更改） ==========
+// **必须在所有分支之前**：下面 --export / --export-goal 等导出子进程会提前 return，
+// 如果数据目录解析放在它们后面，子进程就会用默认的 %APPDATA%\naruto-online-launcher
+// 去找 captures（换了数据目录后那里是空的）→ 抓包导出全部失效，连错误日志都写不出来。
+// 指针存在注册表 HKCU\Software\NarutoOnlineLauncher（老版本是 data-dir.json），
+// 迁移也在这步完成（此时 Chromium 还没打开这些文件）。
+const dataDirCore = require('./src/core/data-dir');
+const DEFAULT_USER_DATA_DIR = app.getPath('userData');
+const DATA_DIR_STARTUP = (() => {
+  try {
+    return dataDirCore.resolveStartup(DEFAULT_USER_DATA_DIR);
+  } catch (e) {
+    return { dir: DEFAULT_USER_DATA_DIR, migrated: false, notice: '', error: '数据目录处理失败：' + ((e && e.message) || e) };
+  }
+})();
+try {
+  fs.mkdirSync(DATA_DIR_STARTUP.dir, { recursive: true });
+  app.setPath('userData', DATA_DIR_STARTUP.dir);
+  // 已经搬走的话，旧目录（默认位置）不该再留任何东西
+  if (!dataDirCore.samePath(DATA_DIR_STARTUP.dir, DEFAULT_USER_DATA_DIR)) {
+    try { dataDirCore.removeTree(DEFAULT_USER_DATA_DIR); } catch (e) { /* ignore */ }
+  }
+} catch (e) { /* 保持默认位置 */ }
+
 // 导出模式：由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+
 if (process.argv.includes('--export')) {
   const _idx = process.argv.indexOf('--export');
   const _mainPid = parseInt(process.argv[_idx + 1], 10) || 0;
@@ -144,7 +188,25 @@ if (process.argv.includes('--export-shop')) {
   return;
 }
 
+// [目标测算抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+// 解析玩家信息（196610）、战力（655362 榜）、背包（196644）、注册时间（196608）→ 只采集数据，不做预测
+if (process.argv.includes('--export-goal')) {
+  const _gIdx = process.argv.indexOf('--export-goal');
+  const _gPid = parseInt(process.argv[_gIdx + 1], 10) || 0;
+  app.whenReady()
+    .then(() => require('./src/export/goal-export').runGoalExport({ mainPid: _gPid }))
+    .catch((e) => {
+      try {
+        fs.appendFileSync(path.join(app.getPath('userData'), 'goal-export-error.log'),
+          '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
+      } catch (_) {}
+    })
+    .finally(() => setTimeout(() => process.exit(0), 200));
+  return;
+}
+
 // [彩旗献礼抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+
 // 解析纪念商店商品列表（价格 / 限购 / 掉落 / 忍者技能 / 通灵兽属性）+ 从 CDP jsonl 取图标
 if (process.argv.includes('--export-caiqi')) {
   const _cIdx = process.argv.indexOf('--export-caiqi');
@@ -180,19 +242,10 @@ if (process.argv.includes('--export-battlefield')) {
   return;
 }
 
-// 单实例锁：只允许一个启动器实例。
-// 注意必须在 --export 分支之后（导出子进程要能独立运行，不能被锁拦掉）。
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  app.quit();
-  return;
-}
-app.on('second-instance', () => {
-  // 重复启动时，把已有窗口唤到前台（启动器已关闭则重建）
-  showLauncherWindow();
-});
+// 单实例锁已在数据目录解析前获取（见文件顶部）
 
 const DEFAULT_URL = 'https://huoying.qq.com/';
+
 const LOG_FILE = path.join(app.getPath('userData'), 'launcher.log');
 const AOYI_ROOT = path.join(app.getPath('userData'), 'aoyi');
 const AOYI_VIDEO_DIR = path.join(AOYI_ROOT, 'videos');
@@ -207,7 +260,55 @@ const CURRENT_VERSION = app.getVersion();
 // 升级到 1.12.1 时会把所有用户的 flashChoice 强制重置为国际版一次，之后不再强制。
 // 注意：这个值不要再改（改成新版本号会导致下次升级又强制重置一次）。
 const FLASH_MIGRATION_ID = '1.12.1';
-const FLASH_DEFAULT_CHOICE = 'system';   // system = 内置国内版 34.0.0.376（纯净版）
+// 2.6.1 起安装包只内置 34.0.0.376；需要 32.0.0.344 的用户在隐藏设置里「导入 Flash」。
+// 取值：system = 内置 34；imported = 用户导入的 DLL；bundled 是 2.6.0 之前的旧值（当时内置 32）。
+const FLASH_DEFAULT_CHOICE = 'system';
+const BUILTIN_FLASH_VERSION = '34.0.0.376';
+
+// 导入的 Flash 插件存放在 userData/flash 下，配置里记 { version, file, importedAt }
+function importedFlashDir() {
+  return path.join(app.getPath('userData'), 'flash');
+}
+
+function importedFlashPath(info) {
+  if (!info || !info.file) return '';
+  return path.join(importedFlashDir(), String(info.file));
+}
+
+// pepflashplayer64_32_0_0_344.dll → { arch, version }
+function parseFlashDllName(name) {
+  const m = /^pepflashplayer(32|64)_(\d+)_(\d+)_(\d+)_(\d+)\.dll$/i.exec(String(name || ''));
+  if (!m) return null;
+  return { arch: m[1], version: [m[2], m[3], m[4], m[5]].join('.') };
+}
+
+// 校验是不是可用的 64 位 Flash 插件（启动器是 x64，加载 32 位 DLL 会直接崩）
+function validateFlashDll(file) {
+  const name = path.basename(String(file || ''));
+  const info = parseFlashDllName(name);
+  if (!info) return { ok: false, error: '文件名不符合 pepflashplayer64_<主>_<次>_<修订>_<构建>.dll' };
+  let stat;
+  try { stat = fs.statSync(file); } catch (e) { return { ok: false, error: '读不到文件：' + e.message }; }
+  if (!stat.isFile()) return { ok: false, error: '不是文件' };
+  if (stat.size < 5 * 1024 * 1024) return { ok: false, error: '文件太小（' + (stat.size / 1048576).toFixed(1) + ' MB），不像是 Flash 插件' };
+  let buf;
+  try {
+    const fd = fs.openSync(file, 'r');
+    buf = Buffer.alloc(4096);
+    fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+  } catch (e) {
+    return { ok: false, error: '读取文件头失败：' + e.message };
+  }
+  if (buf[0] !== 0x4D || buf[1] !== 0x5A) return { ok: false, error: '不是有效的 Windows DLL（缺少 MZ 头）' };
+  const peOff = buf.readUInt32LE(0x3C);
+  if (peOff <= 0 || peOff + 6 > buf.length) return { ok: false, error: 'PE 头位置异常' };
+  if (buf.toString('latin1', peOff, peOff + 4) !== 'PE\u0000\u0000') return { ok: false, error: '不是有效的 PE 文件' };
+  const machine = buf.readUInt16LE(peOff + 4);
+  if (machine !== 0x8664) return { ok: false, error: '这是 32 位插件（PE machine=0x' + machine.toString(16) + '），启动器只能加载 64 位 DLL' };
+  return { ok: true, version: info.version, file: name, size: stat.size };
+}
+
 // 1.14.0 一次性重置用户设置：升级后旧设置全部恢复默认，仅此一次。
 // 注意：以后发版不要再改这个值，否则会再次强制重置。
 const SETTINGS_RESET_ID = '1.14.0';
@@ -234,6 +335,8 @@ const DEFAULT_SETTINGS = {
   renderDefault: '2.3.2',
   flashQualityDefault: '2.3.2',
   gameEntry: 'qqgame',
+  // 自动清理档位：standard（默认）/ aggressive / off
+  storageProfile: 'standard',
   uiScale: 0,
   // 高性能电源计划（启动切换，退出恢复）
   boostPower: true,
@@ -505,9 +608,18 @@ const EARLY_CONFIG = readConfigSync();
 //           / caiqi（彩旗献礼纪念商店 → 商品/价格/限购/掉落/忍者技能 + 图片，导出 JSON）
 //           / battlefield（战场的召唤兑换商店 → 两阵营商品/价格/限购/掉落 + 图片，导出 JSON）
 function normalizeCaptureMode(v) {
-  if (v === 'off' || v === 'stats' || v === 'full' || v === 'quiz' || v === 'miao' || v === 'shop' || v === 'caiqi' || v === 'battlefield') return v;
+  if (v === 'off' || v === 'stats' || v === 'full' || v === 'quiz' || v === 'miao' || v === 'shop' || v === 'caiqi' || v === 'battlefield' || v === 'goal') return v;
   return v === true ? 'stats' : 'off';   // 兼容老的 captureEnabled: true
 }
+
+
+// 自动清理档位：界面上已经不给选了，一律按「标准」执行
+// （资源缓存 2GB / 配置表 512MB / 抓包 1 份 3 天 500MB）。
+// 历史配置里的 off / aggressive 也按标准处理，避免静默关掉自动清理把磁盘撑爆。
+function normalizeStorageProfile() {
+  return 'standard';
+}
+
 
 // 游戏画面画质：low（默认，关闭抗锯齿，最省性能）/ medium / high（抗锯齿，最清晰）
 function normalizeFlashQuality(v) {
@@ -531,6 +643,55 @@ function flashQualityPatchSource(quality) {
 ipcMain.on('flash-quality-sync', (event) => {
   event.returnValue = normalizeFlashQuality(config.flashQuality);
 });
+
+// preload 真的改写了一次画质时上报：主 frame / iframe 各记一条，
+// 排查「某个登录入口画质不生效」时直接看 launcher.log 里的 [quality]
+// 画质诊断单独落盘：log() 只把 WARN/ERROR 写进 launcher.log，
+// 画质链路是 INFO 级别，必须另开一个文件才能在现场看到到底改没改、卡在哪一步。
+function logQuality(info) {
+  try {
+    const d = info || {};
+    const line = '[' + new Date().toISOString() + '] ' + (d.reason || '?') +
+      ' q=' + (d.quality || '?') +
+      ' frame=' + (d.frame || '?') +
+      (d.percent != null ? ' percent=' + d.percent : '') +
+      (d.nodes ? ' nodes[' + d.nodes + ']' : '') +
+      ' url=' + String(d.url || '') + '\n';
+    fs.appendFileSync(path.join(app.getPath('userData'), 'quality.log'), line);
+  } catch (e) { /* ignore */ }
+}
+// 这条链路是 INFO 级别，单独落一份，现场排查才有据可依
+function logQualityRaw(text) {
+  try {
+    fs.appendFileSync(path.join(app.getPath('userData'), 'quality.log'),
+      '[' + new Date().toISOString() + '] ' + text + '\n');
+  } catch (e) { /* ignore */ }
+}
+
+ipcMain.on('flash-quality-applied', (event, info) => {
+  logQuality(info);
+});
+
+
+// 主进程兜底：页面加载完直接在 guest 主 frame 里跑一遍补丁源码（预加载没生效时也能救）。
+// 每个 webContents 最多跑 2 次，避免重复打补丁拖慢页面。
+const qualityFixupState = new Map();
+function injectQualityFixup(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  const id = wc.id;
+  const st = qualityFixupState.get(id) || { count: 0 };
+  if (st.count >= 2) return;
+  const source = flashQualityPatchSource(config.flashQuality);
+  if (!source) return;
+  st.count++;
+  qualityFixupState.set(id, st);
+  try {
+    const p = wc.executeJavaScript(source);
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (e) { /* ignore */ }
+}
+
+
 
 function attachFlashQualityPatch(wc) {
   if (!wc || wc.isDestroyed()) return;
@@ -607,10 +768,12 @@ const CAPTURE_MODE =
   process.argv.includes('--capture-miao') ? 'miao' :
   process.argv.includes('--capture-caiqi') ? 'caiqi' :
   process.argv.includes('--capture-battlefield') ? 'battlefield' :
+  process.argv.includes('--capture-goal') ? 'goal' :
   (process.argv.includes('--capture-traffic') || process.env.NARUTO_CAPTURE === '1') ? 'stats' :
   normalizeCaptureMode(
     EARLY_CONFIG.captureMode !== undefined ? EARLY_CONFIG.captureMode : EARLY_CONFIG.captureEnabled
   );
+
 
 // 本次运行实际使用的抓包模式（用于 UI 展示）。
 // 配置里的 captureMode 在启动时消费一次后立即复位为 off，避免下次启动继续抓包。
@@ -701,6 +864,34 @@ let currentTheme = 'mint';
 let isAudioMuted = false;
 
 let config = Object.assign({}, DEFAULT_SETTINGS);
+
+// ---------- Flash 版本状态（主设置下拉 / 隐藏设置导入共用） ----------
+function flashStatusPayload() {
+  const info = config.importedFlash || null;
+  const exists = !!(info && fs.existsSync(importedFlashPath(info)));
+  const current = (config.flashChoice === 'imported' && !exists)
+    ? FLASH_DEFAULT_CHOICE
+    : (config.flashChoice || FLASH_DEFAULT_CHOICE);
+  return {
+    ok: true,
+    current: current,
+    builtinVersion: BUILTIN_FLASH_VERSION,
+    imported: exists ? { version: info.version, file: info.file, importedAt: info.importedAt || '' } : null,
+    importedStale: !!(info && !exists),
+    flashPath: FLASH_PATH || ''
+  };
+}
+
+function broadcastFlashOptions() {
+  const payload = flashStatusPayload();
+  for (const win of [launcherWindow, aoyiManagerWindow]) {
+    try {
+      if (win && !win.isDestroyed()) win.webContents.send('flash-options', payload);
+    } catch (e) { /* ignore */ }
+  }
+  return payload;
+}
+
 
 // ---------- 高性能电源计划 ----------
 const HIGH_PERFORMANCE_SCHEME = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
@@ -915,124 +1106,88 @@ let accountsTrusted = false;
 // 解密失败时锁住写入：避免用空列表覆盖掉原文件（可能只是系统组件临时不可用）
 let accountsStorageLocked = false;
 let accountStorageErrorShown = false;
+// DPAPI 明确不可用（PowerShell 被拦 / 系统组件缺失）：本次运行直接写明文，不再反复起进程
+let accountsEncUnavailable = false;
+// 启动器窗口还没创建完时的轻提示队列（账号存储异常不能再用系统弹窗打断用户）
+const pendingLauncherToasts = [];
+
 // 异步保存：合并连续写入，避免每次登录抓取都同步阻塞主进程
 let accountSaveTimer = null;
 let accountSaveRunning = false;
 let accountSavePending = null;
 
 // ========== 账号加密存储（Windows DPAPI） ==========
-// Electron 11 没有 safeStorage，且项目不允许引入原生模块，
-// 这里用系统自带 DPAPI（CurrentUser 作用域）通过 PowerShell 加解密。
-// 注意：stdin/stdout 一律按原始字节读写。PowerShell 的 [Console]::In/Out
-// 会按系统控制台代码页（中文 Windows 是 GBK）处理，中文会被写坏。
-const DPAPI_ENC_PS = [
-  'Add-Type -AssemblyName System.Security',
-  '$stdin = [Console]::OpenStandardInput()',
-  '$ms = New-Object System.IO.MemoryStream',
-  '$stdin.CopyTo($ms)',
-  '$e = [Security.Cryptography.ProtectedData]::Protect($ms.ToArray(), $null, \'CurrentUser\')',
-  '$out = [Console]::OpenStandardOutput()',
-  '$bytes = [Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String($e))',
-  '$out.Write($bytes, 0, $bytes.Length)',
-  '$out.Flush()'
-].join('; ');
+// 具体实现见 src/core/accounts-crypto.js（Win7 / PowerShell 2.0 兼容 + 空输出判失败）。
+const accountsCrypto = require('./src/core/accounts-crypto');
+const dpapiProtect = accountsCrypto.protect;
+const dpapiUnprotect = accountsCrypto.unprotect;
+const dpapiProtectAsync = accountsCrypto.protectAsync;
 
-const DPAPI_DEC_PS = [
-  'Add-Type -AssemblyName System.Security',
-  '$stdin = [Console]::OpenStandardInput()',
-  '$ms = New-Object System.IO.MemoryStream',
-  '$stdin.CopyTo($ms)',
-  '$s = [Text.Encoding]::ASCII.GetString($ms.ToArray()).Trim()',
-  '$e = [Convert]::FromBase64String($s)',
-  '$b = [Security.Cryptography.ProtectedData]::Unprotect($e, $null, \'CurrentUser\')',
-  '$out = [Console]::OpenStandardOutput()',
-  '$out.Write($b, 0, $b.Length)',
-  '$out.Flush()'
-].join('; ');
-
-function dpapiRun(script, input) {
-  if (process.platform !== 'win32') throw new Error('DPAPI 仅支持 Windows');
-  const r = spawnSync('powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { input, encoding: null, windowsHide: true, timeout: 20000, maxBuffer: 16 * 1024 * 1024 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) {
-    const errText = r.stderr ? r.stderr.toString('utf8').trim() : '';
-    throw new Error(errText || ('powershell 退出码 ' + r.status));
-  }
-  return r.stdout ? r.stdout.toString('utf8') : '';
-}
-
-function dpapiProtect(text) {
-  return dpapiRun(DPAPI_ENC_PS, text);
-}
-
-function dpapiUnprotect(base64) {
-  return dpapiRun(DPAPI_DEC_PS, base64);
-}
-
-// 异步加密：账号保存不再阻塞主进程（同步跑 PowerShell 约 0.3~0.6 秒）
-function dpapiProtectAsync(text) {
-  return new Promise((resolve, reject) => {
-    if (process.platform !== 'win32') { reject(new Error('DPAPI 仅支持 Windows')); return; }
-    const child = spawn('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', DPAPI_ENC_PS],
-      { windowsHide: true });
-    const out = [];
-    const err = [];
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      try { child.kill(); } catch (e) { /* ignore */ }
-      reject(new Error('DPAPI 加密超时'));
-    }, 20000);
-    child.stdout.on('data', (d) => out.push(d));
-    child.stderr.on('data', (d) => err.push(d));
-    child.on('error', (e) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (code !== 0) {
-        reject(new Error(Buffer.concat(err).toString('utf8').trim() || ('powershell 退出码 ' + code)));
-        return;
-      }
-      resolve(Buffer.concat(out).toString('utf8'));
-    });
-    child.stdin.on('error', () => { /* ignore */ });
-    child.stdin.end(Buffer.from(text, 'utf8'));
-  });
-}
-
-function showAccountStorageErrorOnce(err) {
+// 启动期不再用系统弹窗打断用户：写日志 + 启动器内轻提示，只提示一次
+function notifyAccountStorageIssue(text) {
   if (accountStorageErrorShown) return;
   accountStorageErrorShown = true;
-  try {
-    dialog.showErrorBox('账号加密保存失败',
-      '无法使用 Windows DPAPI 加密账号文件，已退回明文保存（安全性降低）。\n' +
-      '请检查安全软件是否拦截了 PowerShell。\n\n' +
-      (err && err.message ? err.message : String(err)));
-  } catch (e) { /* ignore */ }
+  log('[accounts] ' + text, 'ERROR');
+  pendingLauncherToasts.push({ text, error: true });
+  flushLauncherToasts();
+}
+
+function flushLauncherToasts() {
+  if (!launcherWindow || launcherWindow.isDestroyed()) return;
+  while (pendingLauncherToasts.length) {
+    const item = pendingLauncherToasts.shift();
+    try { launcherWindow.webContents.send('launcher-toast', item); } catch (e) { /* ignore */ }
+  }
+}
+
+
+
+function readEncryptedFile(file) {
+  const raw = fs.readFileSync(file, 'utf8');
+  if (raw.indexOf(ACCOUNTS_MAGIC) !== 0) throw new Error('账号文件格式不正确');
+  const payload = raw.slice(ACCOUNTS_MAGIC.length).trim();
+  // 只有文件头、没有密文：旧版本在 DPAPI 不可用（典型是 Win7）时写坏的产物。
+  // 这里面不可能有用户数据，按「空账号表」处理并由调用方改名自愈，绝不能锁死账号存储。
+  if (!payload) {
+    const e = new Error('账号文件没有数据（只有文件头）');
+    e.emptyPayload = true;
+    throw e;
+  }
+  const list = JSON.parse(dpapiUnprotect(payload));
+  if (!Array.isArray(list)) throw new Error('账号文件内容不是数组');
+  return list;
 }
 
 function readEncryptedAccounts() {
-  const raw = fs.readFileSync(ACCOUNTS_ENC_FILE, 'utf8');
-  if (raw.indexOf(ACCOUNTS_MAGIC) !== 0) throw new Error('账号文件格式不正确');
-  const list = JSON.parse(dpapiUnprotect(raw.slice(ACCOUNTS_MAGIC.length)));
-  if (!Array.isArray(list)) throw new Error('账号文件内容不是数组');
-  return list;
+  return readEncryptedFile(ACCOUNTS_ENC_FILE);
+}
+
+// 主账号文件解不开（写坏 / 被截断）时，尝试从覆盖前留下的 .bak 或明文回退时的 .stale 恢复
+function tryRecoverEncryptedBackup() {
+  const candidates = [ACCOUNTS_ENC_FILE + '.bak', ACCOUNTS_ENC_FILE + '.stale'];
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const list = readEncryptedFile(file);
+      if (!Array.isArray(list)) continue;
+      log('[accounts] 主账号文件不可用，已从备份恢复: ' + path.basename(file) + '（' + list.length + ' 个）', 'WARN');
+      try { fs.copyFileSync(file, ACCOUNTS_ENC_FILE); } catch (e) { /* 下次启动再试 */ }
+      return list;
+    } catch (e) { /* 尝试下一个备份 */ }
+  }
+  return null;
 }
 
 function writeEncryptedRaw(base64) {
   const data = ACCOUNTS_MAGIC + base64;
   const tmp = ACCOUNTS_ENC_FILE + '.tmp';
   fs.writeFileSync(tmp, data, 'utf8');
+  // 覆盖前把上一份可用文件留作 .bak，万一新文件写坏 / DPAPI 后续不可用还能自动恢复
+  try {
+    if (fs.existsSync(ACCOUNTS_ENC_FILE) && fs.statSync(ACCOUNTS_ENC_FILE).size > ACCOUNTS_MAGIC.length) {
+      fs.copyFileSync(ACCOUNTS_ENC_FILE, ACCOUNTS_ENC_FILE + '.bak');
+    }
+  } catch (e) { /* 备份失败不阻塞保存 */ }
   fs.renameSync(tmp, ACCOUNTS_ENC_FILE);
 }
 
@@ -1059,6 +1214,8 @@ function loadAccounts(force) {
   accountsTrusted = false;
   // 强制重读时复位保护状态：用户可能已经删掉损坏的 accounts.dat
   accountsStorageLocked = false;
+  accountsEncUnavailable = false;
+
   // existsSync 会把 EACCES 等错误当成不存在；只有可靠的 ENOENT 才是首次空集合。
   function accountFileExists(file) {
     try {
@@ -1084,18 +1241,34 @@ function loadAccounts(force) {
       }
     } catch (e) {
       log('解密账号文件失败: ' + e.message, 'ERROR');
+      // 先尝试备份恢复（.bak / .stale），成功就继续正常用，不把账号列表清空
+      const recovered = tryRecoverEncryptedBackup();
+      if (recovered) {
+        accounts = recovered;
+        accountsLoaded = true;
+        migrateAccountsByZone();
+        sanitizeCredentials();
+        removePlaintextAccounts();
+        accountsTrusted = true;
+        return;
+      }
+      if (e.emptyPayload) {
+        // 自愈：只有文件头的坏文件（旧版 Win7 写坏）直接改名留档，
+        // 按「没有账号」正常启动，允许马上重新保存，不再锁死。
+        try { fs.renameSync(ACCOUNTS_ENC_FILE, ACCOUNTS_ENC_FILE + '.corrupt-empty'); } catch (_) { /* ignore */ }
+        log('[accounts] accounts.dat 只有文件头没有密文，已改名为 accounts.dat.corrupt-empty');
+        accounts = [];
+        accountsLoaded = true;
+        accountsTrusted = true;
+        return;
+      }
       accountsStorageLocked = true;
       accountsLoaded = false;
       accountsTrusted = false;
       accounts = [];
       // 保留原文件，另存一份现场用于排查，绝不覆盖
       try { fs.copyFileSync(ACCOUNTS_ENC_FILE, ACCOUNTS_ENC_FILE + '.corrupt'); } catch (_) { /* ignore */ }
-      try {
-        dialog.showErrorBox('账号文件无法解密',
-          '账号文件无法解密，可能是系统组件暂时不可用，或文件来自其他电脑 / 其他 Windows 账号。\n\n' +
-          '为避免覆盖数据，本次启动不会写入账号文件。\n' +
-          '如需重新开始，可先备份后删除 accounts.dat。\n\n' + e.message);
-      } catch (_) { /* ignore */ }
+      notifyAccountStorageIssue('账号文件无法解密（本次不写入账号文件，详情见 launcher.log）');
     }
     if (accountFileExists(ACCOUNTS_FILE)) {
       const data = fs.readFileSync(ACCOUNTS_FILE, 'utf8');
@@ -1116,8 +1289,9 @@ function loadAccounts(force) {
         removePlaintextAccounts();
         log(`账号已迁移到加密存储: ${accounts.length} 个`);
       } catch (e) {
+        accountsEncUnavailable = true;
         log('迁移到加密存储失败，继续使用明文账号文件: ' + e.message, 'ERROR');
-        showAccountStorageErrorOnce(e);
+        notifyAccountStorageIssue('账号加密保存失败（已退回明文保存，安全性降低；详情见 launcher.log）');
       }
       return;
     }
@@ -1306,18 +1480,30 @@ function drainAccountSave() {
   if (accountSaveRunning || accountSavePending == null) return;
   const plain = accountSavePending;
   accountSavePending = null;
+  // DPAPI 已确认不可用：直接明文，不再反复起 PowerShell（每次 0.3~0.6 秒，还会刷日志）
+  if (accountsEncUnavailable) {
+    fallbackPlaintextSave();
+    return;
+  }
   accountSaveRunning = true;
   dpapiProtectAsync(plain).then((base64) => {
     // 退出流程会走同步落盘，异步结果直接丢弃，避免覆盖更新的数据
     if (isQuitting) return;
     writeEncryptedRaw(base64);
+    // 写完立刻回读：只有能解回同样的内容才算真的存好了（空密文在这里就会被拦住）
+    // 必须和「加密前的快照」比：加密期间 accounts 可能又被改过，拿实时 accounts 比会误判失败并永久降级明文
+    const verify = readEncryptedAccounts();
+    if (JSON.stringify(verify) !== JSON.stringify(JSON.parse(plain))) {
+      throw new Error('加密文件回读校验不一致');
+    }
     accountsLoaded = true;
     log(`账号已加密保存: ${accounts.length} 个`);
   }).catch((e) => {
     if (isQuitting) return;
+    accountsEncUnavailable = true;
     log('加密保存账号失败，退回明文保存: ' + e.message, 'ERROR');
     fallbackPlaintextSave();
-    showAccountStorageErrorOnce(e);
+    notifyAccountStorageIssue('账号加密保存失败（已退回明文保存，安全性降低；详情见 launcher.log）');
   }).then(() => {
     accountSaveRunning = false;
     if (accountSavePending != null) drainAccountSave();
@@ -1333,11 +1519,16 @@ function flushAccountSaveSync() {
   const hadPending = accountSavePending != null || accountSaveRunning;
   accountSavePending = null;
   if (!hadPending) return;
+  if (accountsEncUnavailable) {
+    fallbackPlaintextSave();
+    return;
+  }
   try {
     writeEncryptedAccounts();
     accountsLoaded = true;
     log(`账号已加密保存（退出前）: ${accounts.length} 个`);
   } catch (e) {
+    accountsEncUnavailable = true;
     log('退出前加密保存失败，退回明文: ' + e.message, 'WARN');
     fallbackPlaintextSave();
   }
@@ -1918,6 +2109,19 @@ function loadConfig() {
       config.lastSpeed = currentSpeedRate;
       if (config.diskCache === undefined) config.diskCache = true;
       if (config.flashChoice === undefined) config.flashChoice = FLASH_DEFAULT_CHOICE;
+      // 2.6.1 起不再内置 32 版：旧值 'bundled' 统一归一化；
+      // 导入的 DLL 被删掉时回落到内置 34，避免启动时找不到插件。
+      if (config.flashChoice === 'bundled') {
+        config.flashChoice = (config.importedFlash && fs.existsSync(importedFlashPath(config.importedFlash)))
+          ? 'imported' : FLASH_DEFAULT_CHOICE;
+        needSave = true;
+      }
+      if (config.flashChoice === 'imported' && !fs.existsSync(importedFlashPath(config.importedFlash))) {
+        config.flashChoice = FLASH_DEFAULT_CHOICE;
+        needSave = true;
+        log('导入的 Flash 插件不存在，已回落到内置 34.0.0.376', 'WARN');
+      }
+
       if (config.tabDisplayMode !== 'taskbar') config.tabDisplayMode = 'sidebar';
       if (config.speedUi !== 'toolbar') config.speedUi = 'panel';
       isAudioMuted = config.muted === true;
@@ -2241,14 +2445,13 @@ function attachWindowWatch(wc, label) {
 // ---------- 游戏窗口快捷键 ----------
 // 返回动作名（未命中返回空字符串）。在 before-input-event 里拦截，
 // 所以焦点在游戏画面（Flash）里时也能生效。
-// Esc / F5 是固定兜底；其余动作查 config.shortcuts（默认值见 src/core/shortcuts.js）。
+// Esc 固定兜底；其余动作查 config.shortcuts（默认值见 src/core/shortcuts.js，刷新默认 F5 也可改）。
 function matchShortcut(input) {
   if (!input || input.type !== 'keyDown') return '';
   const key = String(input.key || '');
 
   if (key === 'Escape') return 'escape';
   // F11 由 web-contents-created 里的全局监听统一处理，这里不要再返回，否则会切两次
-  if (key === 'F5') return 'refresh';
 
   const action = shortcuts.match(input, config.shortcuts);
   if (action) return action;
@@ -2618,42 +2821,46 @@ function getFlashPath() {
   const arch = process.arch === 'x64' ? '64' : '32';
   const sysDir = process.arch === 'x64' ? 'System32' : 'SysWOW64';
 
-  // 读取 Flash 选择（内置国内版 / 内置国际版），此函数在 config 加载前执行，故直接读文件
-  // 默认 = 内置国际版 32.0.0.344（1.12.1 起；未迁移过的用户一律按国际版处理）
+  // 读取 Flash 选择。此函数在 config 加载前执行，故直接读文件。
+  // 2.6.1 起安装包只内置 34.0.0.376；flashChoice = 'imported' 表示用用户在隐藏设置里导入的 DLL。
   let flashChoice = FLASH_DEFAULT_CHOICE;
+  let importedInfo = null;
   try {
     if (fs.existsSync(CONFIG_FILE)) {
       const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
       flashChoice = (cfg.flashMigrated === FLASH_MIGRATION_ID)
         ? (cfg.flashChoice || FLASH_DEFAULT_CHOICE)
         : FLASH_DEFAULT_CHOICE;
+      importedInfo = cfg.importedFlash || null;
     }
   } catch (e) {}
 
-  const bundled32 = getResourcePath('flash', `pepflashplayer${arch}_32_0_0_344.dll`);
   const bundled34 = getResourcePath('flash', `pepflashplayer${arch}_34_0_0_376.dll`);
   const system32 = `C:\\Windows\\${sysDir}\\Macromed\\Flash\\pepflashplayer${arch}_32_0_0_344.dll`;
   const system34 = `C:\\Windows\\${sysDir}\\Macromed\\Flash\\pepflashplayer${arch}_34_0_0_376.dll`;
   const generic = getResourcePath('flash', 'pepflashplayer.dll');
   const devFlash = path.join(__dirname, 'flash', 'pepflashplayer.dll');
+  const imported = arch === '64' ? importedFlashPath(importedInfo) : '';
 
   let paths;
-  if (flashChoice === 'system') {
-    // 国内版：优先内置 34（已打包，别人电脑也能用），其次系统 34，最后回退内置 32
-    paths = [bundled34, system34, bundled32, generic, devFlash];
+  if (flashChoice === 'imported' || flashChoice === 'bundled') {
+    // 导入的国际版 / 老配置的「内置国际版 32」：优先用户导入的 DLL，其次系统 32，最后内置 34
+
+    paths = [imported, system32, bundled34, generic, devFlash];
   } else {
-    // 国际版：内置 32，其次系统 32，最后内置 34
-    paths = [bundled32, system32, bundled34, generic, devFlash];
+    // 默认：内置 34（已打包，别人电脑也能用），其次系统 34
+    paths = [bundled34, system34, generic, devFlash];
   }
 
   for (const p of paths) {
-    if (fs.existsSync(p)) {
+    if (p && fs.existsSync(p)) {
       log('找到Flash插件: ' + p);
       return p;
     }
   }
   return null;
 }
+
 
 function flushLogBuffer() {
   if (logBuffer.length === 0) return;
@@ -2709,45 +2916,15 @@ const CLEANUP_CONFIG = {
   maxLogSize: 1024 * 1024 * 5,
   // 日志保留天数
   logRetainDays: 7,
-  // 会话分区（Partitions/）保留天数：目录里是 cookie / 登录态，
-  // 已保存账号的分区始终跳过，其余分区才按这个天数清理
-  partitionRetainDays: 90,
-  // 默认会话 Local Storage 保留天数
-  localStorageRetainDays: 30,
-  // 抓包缓存（captures/）：每次开抓包都会新增 netlog，单个可达数百 MB
-  captureKeepFiles: 3,                        // 最新保留份数（netlog / jsonl 分别算）
-  captureKeepDays: 7,                         // 超过天数删除
-  captureMaxTotal: 2 * 1024 * 1024 * 1024     // 总量上限 2 GB
+  // 辅助日志（quality.log / goal-export.log / 各类 export-error.log）单文件上限
+  auxLogMaxSize: 1024 * 1024
 };
 
-/**
- * 安全的删除目录（递归）
- */
-function safeRemoveDir(dirPath) {
-  try {
-    if (!fs.existsSync(dirPath)) return;
-    const stat = fs.statSync(dirPath);
-    if (!stat.isDirectory()) return;
-
-    const entries = fs.readdirSync(dirPath);
-    for (const entry of entries) {
-      const fullPath = path.join(dirPath, entry);
-      const entryStat = fs.statSync(fullPath);
-      if (entryStat.isDirectory()) {
-        safeRemoveDir(fullPath);
-      } else {
-        try {
-          fs.unlinkSync(fullPath);
-        } catch (e) {}
-      }
-    }
-    fs.rmdirSync(dirPath);
-  } catch (e) {}
-}
 
 /**
  * 安全的删除文件
  */
+
 function safeRemoveFile(filePath) {
   try {
     if (fs.existsSync(filePath)) {
@@ -2797,64 +2974,29 @@ function captureStorageInfo() {
   return { files: files.length, bytes: files.reduce((s, f) => s + f.size, 0) };
 }
 
-/**
- * 清理抓包缓存：保留最新 N 份 + 天数上限 + 总量上限
- * 注意：始终保留最新 1 个 netlog，避免把当前/最近一次会话删掉
- */
-function cleanupCaptures() {
-  const files = listCaptureFiles();
-  if (!files.length) return { removed: 0, freed: 0 };
+function cleanupCaptures() { return { removed: 0, freed: 0 }; }
 
-  const newestNetlog = files.find((f) => f.name.startsWith('netlog-')) || null;
-
-  // 最新 N 个 netlog / N 个 jsonl 永远保留
-  const keep = new Set();
-  let netlogKept = 0, jsonlKept = 0;
-  for (const f of files) {
-    if (f.name.startsWith('netlog-')) {
-      if (netlogKept < CLEANUP_CONFIG.captureKeepFiles) { keep.add(f.path); netlogKept++; }
-    } else if (jsonlKept < CLEANUP_CONFIG.captureKeepFiles) {
-      keep.add(f.path); jsonlKept++;
-    }
-  }
-
-  let removed = 0, freed = 0;
-  const removeOne = (f) => {
+// 辅助日志（画质诊断 / 各类导出错误）：只按体积截断，不删文件，便于现场排查又不撑爆磁盘
+function cleanupAuxLogs() {
+  const names = [
+    'quality.log', 'goal-export.log', 'goal-export-error.log',
+    'export-error.log', 'capture-dump-error.log', 'quiz-export-error.log',
+    'miao-export-error.log', 'shop-export-error.log', 'caiqi-export-error.log',
+    'battlefield-export-error.log'
+  ];
+  let trimmed = 0;
+  for (const name of names) {
+    const file = path.join(app.getPath('userData'), name);
     try {
-      fs.unlinkSync(f.path);
-      removed++;
-      freed += f.size;
-      return true;
-    } catch (e) {
-      return false;   // 被占用等情况，跳过
-    }
-  };
-
-  // ① 超过保留天数的（保留集合内的不动）
-  const cutoff = Date.now() - CLEANUP_CONFIG.captureKeepDays * 24 * 60 * 60 * 1000;
-  const rest = [];
-  for (const f of files) {
-    if (keep.has(f.path)) { rest.push(f); continue; }
-    if (f.mtime < cutoff && removeOne(f)) continue;
-    rest.push(f);     // 未过期 / 删除失败，留给总量判断
+      if (!fs.existsSync(file)) continue;
+      if (fs.statSync(file).size <= CLEANUP_CONFIG.auxLogMaxSize) continue;
+      fs.truncateSync(file, 0);
+      trimmed++;
+    } catch (e) { /* 被占用就下次再说 */ }
   }
-
-  // ② 总量超上限：从最旧的开始删（保留最新 netlog）
-  let total = rest.reduce((s, f) => s + f.size, 0);
-  if (total > CLEANUP_CONFIG.captureMaxTotal) {
-    for (let i = rest.length - 1; i >= 0; i--) {
-      if (total <= CLEANUP_CONFIG.captureMaxTotal) break;
-      const f = rest[i];
-      if (newestNetlog && f.path === newestNetlog.path) continue;
-      if (removeOne(f)) total -= f.size;
-    }
-  }
-
-  if (removed) {
-    log(`清理抓包缓存: ${removed} 个文件, 释放 ${(freed / 1048576).toFixed(1)} MB`, 'WARN');
-  }
-  return { removed, freed };
+  if (trimmed) log('辅助日志超过 1MB，已清空: ' + trimmed + ' 个', 'WARN');
 }
+
 
 /**
  * 清理日志文件 - 限制大小并轮转
@@ -2883,36 +3025,9 @@ function cleanupLogFile() {
   }
 }
 
-/**
- * 清理 Electron 缓存目录
- */
-function cleanupElectronCache() {
-  const userDataPath = app.getPath('userData');
-  // 注意：不清理 GPUCache / Code Cache —— 删掉会丢失 GPU 着色器缓存与 V8 字节码缓存，
-  // 之后需要重新编译，反而让启动与开局前几分钟更吃 CPU。
-  const cacheDirs = [
-    'blob_storage',
-    'Session Storage',
-    'Service Worker',
-    'shared_proto_db'
-  ];
-
-  let cleanedCount = 0;
-  for (const dirName of cacheDirs) {
-    const dirPath = path.join(userDataPath, dirName);
-    if (fs.existsSync(dirPath)) {
-      safeRemoveDir(dirPath);
-      cleanedCount++;
-    }
-  }
-
-  if (cleanedCount > 0) {
-    log(`清理 Electron 缓存目录: ${cleanedCount} 个`, 'INFO');
-  }
-}
-
 // 已保存账号的 QQ 集合（用于保护对应分区，避免清理把登录态删掉）
 function savedAccountQqSet() {
+
   const set = new Set();
   (Array.isArray(accounts) ? accounts : []).forEach((a) => {
     const qq = String((a && a.qq) || '').replace(/\D/g, '');
@@ -2925,62 +3040,13 @@ function getAccountProtection() {
   return { trusted: accountsTrusted && Array.isArray(accounts), savedQqs: Array.from(savedAccountQqSet()) };
 }
 
-// 从分区目录名里取归属 QQ（Electron 把 persist:qq-123456 落盘为 qq-123456）
-function partitionOwnerQq(name) {
-  const m = /(?:^|[^0-9])(\d{5,12})(?:[^0-9]|$)/.exec(String(name || ''));
-  return m ? m[1] : '';
-}
-
-/**
- * 清理未使用的 persist session 分区数据
- * 已保存账号的分区（登录态载体）永不自动删除；其余按 partitionRetainDays 清理
- */
-function cleanupUnusedSessions() {
-  const userDataPath = app.getPath('userData');
-  const partitionsDir = path.join(userDataPath, 'Partitions');
-
-  if (!fs.existsSync(partitionsDir)) return;
-
-  try {
-    if (!getAccountProtection().trusted) {
-      log('账号集合不可信，跳过 Session 分区清理', 'WARN');
-      return;
-    }
-    const entries = fs.readdirSync(partitionsDir);
-    let cleanedCount = 0;
-
-    for (const entry of entries) {
-      const partitionPath = path.join(partitionsDir, entry);
-      let stat;
-      try { stat = fs.statSync(partitionPath); } catch (e) { continue; }
-
-      if (!stat.isDirectory()) continue;
-
-      const owner = partitionOwnerQq(entry);
-      const protection = getAccountProtection();
-      if (!protection.trusted || (owner && protection.savedQqs.includes(owner))) continue;
-
-      if (isExpired(partitionPath, CLEANUP_CONFIG.partitionRetainDays)) {
-        const latest = getAccountProtection();
-        if (!latest.trusted || (owner && latest.savedQqs.includes(owner))) continue;
-        safeRemoveDir(partitionPath);
-        cleanedCount++;
-      }
-    }
-
-    if (cleanedCount > 0) {
-      log(`清理过期 Session 分区: ${cleanedCount} 个（已保存账号的分区保留）`, 'WARN');
-    }
-  } catch (e) {
-    console.error('清理 session 失败:', e);
-  }
-}
-
 /**
  * 清理更新下载的临时文件
  * 只处理 pending 目录内过期的安装包，不碰 userData 根目录
  */
 function cleanupUpdateTempFiles() {
+
+
   const pendingUpdateDir = path.join(app.getPath('userData'), 'pending');
   if (!fs.existsSync(pendingUpdateDir)) return;
 
@@ -3004,42 +3070,22 @@ function cleanupUpdateTempFiles() {
 /**
  * 清理 Local Storage 中过期的游戏数据（保留 config）
  */
-function cleanupLocalStorage() {
-  const userDataPath = app.getPath('userData');
-  const localStorageDir = path.join(userDataPath, 'Local Storage');
-
-  if (!fs.existsSync(localStorageDir)) return;
-
-  try {
-    const entries = fs.readdirSync(localStorageDir);
-    for (const entry of entries) {
-      const entryPath = path.join(localStorageDir, entry);
-      if (isExpired(entryPath, CLEANUP_CONFIG.localStorageRetainDays)) {
-        const stat = fs.statSync(entryPath);
-        if (stat.isDirectory()) {
-          safeRemoveDir(entryPath);
-        } else {
-          safeRemoveFile(entryPath);
-        }
-      }
-    }
-  } catch (e) {}
-}
-
 /**
  * 主清理函数 - 应用启动时调用
  */
 function performStartupCleanup() {
   log('开始启动清理...', 'INFO');
 
-  // 分步执行，每步之间让出事件循环，避免长时间独占主进程造成卡顿
+  // 只做**绝不会影响登录态 / 游戏设置**的清理：
+  //   · 日志滚动与过期删除
+  //   · 更新临时文件（pending 里的旧安装包）
+  // 抓包 / 资源缓存 / 配置表缓存由 maintenance.trim 按体积上限淘汰。
+  // 明确不做：Partitions（登录凭证）、Cookies、Local Storage（游戏设置）、Cache/GPUCache/Code Cache
+  //           —— 前者是用户数据，后者删了只会让游戏重新编译/下载，更慢。
   const steps = [
     cleanupLogFile,
-    cleanupElectronCache,
-    cleanupUnusedSessions,
-    cleanupUpdateTempFiles,
-    cleanupLocalStorage,
-    cleanupCaptures
+    cleanupAuxLogs,
+    cleanupUpdateTempFiles
   ];
   let i = 0;
   const next = () => {
@@ -3058,13 +3104,8 @@ function performStartupCleanup() {
  */
 function performExitCleanup() {
   try {
-    // 清理当前会话的临时缓存
-    const defaultSession = require('electron').session.defaultSession;
-    if (defaultSession) {
-      defaultSession.clearCache().catch(() => {});
-    }
-
-    // 确保日志已写入
+    // 不再在退出时清 HTTP 缓存：清掉只会让下次进游戏重新下载静态资源（用户反馈「缓存太少」）。
+    // 缓存体积由 maintenance.trim 按上限淘汰，不需要每次退出都清空。
     flushLogBuffer();
   } catch (e) {}
 }
@@ -3531,7 +3572,8 @@ function createLauncherWindow() {
 <head>
 <meta charset="UTF-8">
 <style>
-  * { margin:0; padding:0; box-sizing:border-box; }
+  * { margin:0; padding:0; box-sizing:border-box; scrollbar-width:none; -ms-overflow-style:none; }
+  *::-webkit-scrollbar { width:0 !important; height:0 !important; display:none !important; }
   /* 去掉 Chromium 默认焦点环（跟随系统强调色，会残留成黄框） */
   button:focus, button:focus-visible { outline:none; }
   :root {
@@ -3551,6 +3593,21 @@ function createLauncherWindow() {
     color-scheme: ${isLightHex(T.text) ? 'dark' : 'light'};
     --hover: ${T.hover};
     --shadow: ${T.shadow};
+    /* Liquid Glass 材质变量：亮色主题是白玻璃，暗色主题是半透明深色玻璃，保证文字/控件在两种主题下都清晰 */
+    --glass: ${isLightHex(T.text) ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.58)'};
+    --glassStrong: ${isLightHex(T.text) ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.82)'};
+    --glassBorder: ${isLightHex(T.text) ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.78)'};
+    --glassHi: ${isLightHex(T.text) ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.85)'};
+    --glassShadow: ${isLightHex(T.text) ? 'rgba(0,0,0,0.42)' : 'rgba(31,41,55,0.08)'};
+    --sheet: ${isLightHex(T.text) ? 'rgba(20,26,36,0.82)' : 'rgba(255,255,255,0.72)'};
+    --sheetShadow: ${isLightHex(T.text) ? 'rgba(0,0,0,0.55)' : 'rgba(15,23,42,0.16)'};
+    --mask: ${isLightHex(T.text) ? 'rgba(0,0,0,0.5)' : 'rgba(15,23,42,0.24)'};
+    --chip: ${isLightHex(T.text) ? 'rgba(255,255,255,0.10)' : 'rgba(120,120,128,0.12)'};
+    --chipHover: ${isLightHex(T.text) ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.22)'};
+    --track: ${isLightHex(T.text) ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.2)'};
+    --glow1: ${isLightHex(T.text) ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.72)'};
+    --glow2: ${isLightHex(T.text) ? 'rgba(56,189,248,0.10)' : 'rgba(125,211,252,0.22)'};
+    --glow3: ${isLightHex(T.text) ? 'rgba(139,92,246,0.10)' : 'rgba(196,181,253,0.22)'};
   }
   html, body { height:100%; overflow:hidden; }
   body {
@@ -3652,6 +3709,8 @@ function createLauncherWindow() {
   .sheet-mask.open { opacity:1; pointer-events:auto; }
   .sheet {
     position:fixed; left:0; right:0; bottom:0; z-index:40;
+    max-height:90vh;
+    display:flex; flex-direction:column;
     background:var(--panel);
     -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
     border-top-left-radius:20px; border-top-right-radius:20px;
@@ -3661,7 +3720,7 @@ function createLauncherWindow() {
     transition:transform .28s cubic-bezier(.2,.8,.2,1);
   }
   .sheet.open { transform:translateY(0); }
-  .sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  .sheet-head { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
   .sheet-title { display:flex; align-items:center; gap:9px; font-size:14px; font-weight:700; }
   .sheet-ico {
     width:26px; height:26px; border-radius:8px; flex:0 0 26px;
@@ -3674,9 +3733,15 @@ function createLauncherWindow() {
   }
   .sheet-close:hover { background:var(--hover); color:var(--text); }
   .sheet-body {
-    max-height:76vh;
+    flex:1 1 auto;
+    min-height:0;
+    /* 面板总高不超过 90vh：减去头部与上下内边距，避免底部溢出一截被窗口裁掉 */
+    max-height:calc(90vh - 74px);
     overflow-y:auto;
+    overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch;
     padding-right:4px;
+    padding-bottom:18px;   /* 滚到底时最后一个按钮下面留出余量，不被圆角/边距遮住 */
     scrollbar-width:none;
   }
   /* 隐藏滚动条外观，保留滚轮/触控板滚动 */
@@ -3775,17 +3840,38 @@ function createLauncherWindow() {
   .row-hint { font-size:10.5px; color:var(--sub); }
   .chk { width:16px; height:16px; flex:0 0 auto; accent-color:var(--accent); cursor:pointer; }
   .chk:disabled { opacity:.45; cursor:not-allowed; }
-  .shortcut-details { margin-top:8px; }
-  .shortcut-details summary {
-    list-style:none; cursor:pointer; color:var(--accent);
-    font-size:12px; font-weight:600; padding:6px 0; user-select:none;
+  /* 快捷键设置面板：盖在设置之上、说明弹层之下 */
+  .shortcut-mask { z-index:42; }
+  .shortcut-sheet { z-index:44; }
+  .shortcut-sheet .sheet-body { max-height:calc(90vh - 74px); }
+  .shortcut-group + .shortcut-group { margin-top:10px; }
+  .shortcut-group-title {
+    font-size:11px; font-weight:600; color:var(--sub);
+    margin:12px 2px 4px; letter-spacing:.3px;
   }
-  .shortcut-details summary::-webkit-details-marker { display:none; }
-  .shortcut-details summary::before { content:'\\25B8'; display:inline-block; width:14px; transition:transform .15s; }
-  .shortcut-details[open] summary::before { transform:rotate(90deg); }
-  .shortcut-details .row-hint { display:block; margin:2px 0 2px 14px; }
-  .shortcut-list .row { margin-top:8px; }
-  .shortcut-list .info-btn { min-height:24px; padding:2px 10px; font-size:11px; }
+  .shortcut-group-title:first-child { margin-top:0; }
+  .shortcut-row {
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:7px 0; border-top:1px solid var(--border);
+  }
+  .shortcut-group-title + .shortcut-row { border-top:none; }
+  .shortcut-row-label { flex:1; min-width:0; font-size:12.5px; color:var(--text); }
+  .shortcut-fixed-tag {
+    font-size:10px; color:var(--sub); font-weight:400;
+    border:1px solid var(--border); border-radius:999px;
+    padding:0 5px; margin-left:6px; white-space:nowrap;
+  }
+  .sc-key {
+    flex:0 0 auto; min-width:96px; text-align:center;
+    font-family:Consolas, 'Microsoft YaHei', monospace; font-size:11.5px;
+    padding:4px 10px; border-radius:8px; white-space:nowrap;
+  }
+  .sc-key.editable {
+    cursor:pointer; color:var(--text); background:var(--hover);
+    border:1px solid var(--border); transition:border-color .15s, background .15s;
+  }
+  .sc-key.editable:hover { border-color:var(--accentSoft2); background:var(--accentSoft); }
+  .sc-key.fixed { color:var(--sub); border:1px dashed var(--border); }
   .switch { position:relative; display:inline-block; width:44px; height:24px; flex:0 0 44px; }
   .switch input { opacity:0; width:0; height:0; }
   .switch .track {
@@ -3829,18 +3915,12 @@ function createLauncherWindow() {
   .help-card.open { transform:translate(-50%,-50%) scale(1); opacity:1; pointer-events:auto; }
   .help-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
   .help-head span { font-size:13.5px; font-weight:700; }
-  .help-body { overflow-y:auto; padding-right:4px; scrollbar-width:thin; color:var(--text); }
+  .help-body { overflow-y:auto; padding-right:4px; scrollbar-width:none; color:var(--text); }
   /* 关于/说明正文：提高字号与对比度，避免半透明底导致发虚 */
   .help-body.guide, .help-body .guide {
     font-size:12.5px; color:var(--text); line-height:1.75; text-rendering:geometricPrecision;
   }
-  .help-body::-webkit-scrollbar { width:8px; }
-  .help-body::-webkit-scrollbar-track { background:transparent; }
-  .help-body::-webkit-scrollbar-thumb {
-    background:rgba(128,128,128,.30); border:2px solid transparent;
-    background-clip:padding-box; border-radius:8px;
-  }
-  .help-body::-webkit-scrollbar-thumb:hover { background:rgba(128,128,128,.55); background-clip:padding-box; }
+  .help-body::-webkit-scrollbar { width:0; height:0; display:none; }
   .help-body .h { display:block; margin-top:10px; color:var(--text); font-weight:700; }
   .help-body .h:first-child { margin-top:0; }
   .help-body p { margin:3px 0 0; }
@@ -3854,6 +3934,138 @@ function createLauncherWindow() {
   .notice-title { font-size:13px; font-weight:700; color:var(--text); }
   .notice-time { font-size:11px; color:var(--sub); margin-top:3px; }
   .notice-content { margin-top:7px; font-size:12.5px; line-height:1.7; color:var(--text); white-space:pre-wrap; word-break:break-word; }
+
+  /* ================= Liquid Glass 视觉（简洁 / 通透 / 柔和） ================= */
+  html, body {
+    font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  body {
+    background:
+      radial-gradient(120% 80% at 6% -12%, var(--glow1) 0%, transparent 58%),
+      radial-gradient(90% 64% at 102% 12%, var(--glow2) 0%, transparent 62%),
+      radial-gradient(86% 62% at 46% 112%, var(--glow3) 0%, transparent 62%),
+      var(--bg);
+  }
+  .titlebar { height:46px; flex-basis:46px; padding:0 10px 0 16px; background:transparent; }
+  .tb-left { gap:10px; }
+  .tb-logo { border-radius:9px; box-shadow:0 2px 8px rgba(15,23,42,.14); }
+  .tb-title { font-size:14px; font-weight:650; letter-spacing:.2px; }
+  .tb-btn { width:32px; height:32px; border-radius:50%; font-size:12.5px; transition:background .18s, color .18s, transform .18s; }
+  .tb-btn:hover { background:var(--glass); color:var(--text); transform:scale(1.04); }
+  .tb-close:hover { background:#ff5f57; color:#fff; }
+  .content { padding:8px 16px 4px; gap:18px; }
+  .game-list { gap:14px; }
+  .game-card {
+    padding:18px; gap:14px; border-radius:24px;
+    background:var(--glass);
+    -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%);
+    border:1px solid var(--glassBorder);
+    box-shadow:0 10px 30px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    transition:transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s, background .22s;
+  }
+  .game-card:hover {
+    transform:translateY(-2px) scale(1.008);
+    background:var(--glassStrong);
+    box-shadow:0 16px 38px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+  }
+  .game-card:active { transform:scale(.988); }
+  .gc-emoji {
+    width:48px; height:48px; flex-basis:48px; border-radius:15px; font-size:24px;
+    background:linear-gradient(160deg, var(--glassStrong), var(--glass));
+    box-shadow:0 4px 12px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+  }
+  .gc-title { font-size:15.5px; font-weight:650; letter-spacing:.1px; }
+  .gc-sub { font-size:11.5px; margin-top:3px; }
+  .gc-online {
+    padding:4px 10px; background:var(--glass);
+    border:1px solid var(--glassBorder);
+    box-shadow:0 2px 6px var(--glassShadow);
+  }
+  .gc-go { font-size:22px; opacity:.72; }
+  .quick { gap:12px; padding-bottom:10px; }
+  .pill {
+    padding:13px 12px; border-radius:18px; font-size:13px; font-weight:600; color:var(--text);
+    background:var(--glass);
+    border:1px solid var(--glassBorder);
+    -webkit-backdrop-filter:blur(20px) saturate(180%); backdrop-filter:blur(20px) saturate(180%);
+    box-shadow:0 6px 18px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    transition:transform .18s cubic-bezier(.2,.8,.2,1), background .18s, box-shadow .18s;
+  }
+  .pill:hover {
+    background:var(--glassStrong); transform:translateY(-1px);
+    box-shadow:0 10px 24px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+  }
+  .pill:active { transform:scale(.975); }
+  .bottombar {
+    flex-basis:52px; height:52px; padding:0 18px;
+    background:var(--glass);
+    -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%);
+    border-top:1px solid var(--glassBorder);
+  }
+  .settings-btn {
+    padding:8px 14px; border-radius:999px; font-weight:600;
+    background:var(--glass); border:1px solid var(--glassBorder);
+    box-shadow:0 2px 8px var(--glassShadow);
+    transition:background .18s, transform .18s;
+  }
+  .settings-btn:hover { background:var(--glassStrong); color:var(--text); transform:translateY(-1px); }
+  .ver { font-size:11px; letter-spacing:.2px; opacity:.85; }
+  .sheet-mask { background:var(--mask); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); }
+  .sheet {
+    background:var(--sheet);
+    -webkit-backdrop-filter:blur(30px) saturate(180%); backdrop-filter:blur(30px) saturate(180%);
+    border:1px solid var(--glassBorder); border-bottom:none;
+    border-radius:28px 28px 0 0;
+    box-shadow:0 -18px 50px var(--sheetShadow), 0 1px 0 var(--glassHi) inset;
+    padding:16px 18px 20px;
+  }
+  .sheet-head { margin-bottom:12px; }
+  .sheet-title { font-size:15px; font-weight:700; }
+  .sheet-ico {
+    width:28px; height:28px; border-radius:10px;
+    background:var(--glass); border:1px solid var(--glassBorder);
+    box-shadow:0 2px 6px var(--glassShadow);
+  }
+  .sheet-close {
+    width:30px; height:30px; border-radius:50%;
+    background:var(--chip); color:var(--sub);
+    transition:background .18s, color .18s, transform .18s;
+  }
+  .sheet-close:hover { background:var(--chipHover); color:var(--text); transform:scale(1.04); }
+  .sheet-body { padding-bottom:20px; }
+  .sec-title { font-size:11.5px; letter-spacing:.3px; margin:16px 4px 8px; }
+  .sheet-group {
+    background:var(--glass);
+    border:1px solid var(--glassBorder);
+    border-radius:20px;
+    padding:12px 14px;
+    box-shadow:0 4px 14px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    -webkit-backdrop-filter:blur(16px) saturate(160%); backdrop-filter:blur(16px) saturate(160%);
+  }
+  .sheet-group .row:first-child { margin-top:0; }
+  .sel-btn {
+    background:var(--glass); border:1px solid var(--glassBorder); border-radius:12px;
+    box-shadow:0 1px 0 var(--glassHi) inset;
+  }
+  .sel-btn:hover { background:var(--glassStrong); border-color:var(--glassBorder); }
+  .info-btn {
+    background:var(--glass); color:var(--text);
+    border:1px solid var(--glassBorder);
+    box-shadow:0 1px 4px var(--glassShadow);
+    transition:background .16s, transform .16s, box-shadow .16s;
+  }
+  .info-btn:hover { background:var(--glassStrong); color:var(--text); transform:translateY(-1px); box-shadow:0 3px 8px var(--glassShadow); }
+  .theme-card { border-radius:14px; box-shadow:0 2px 8px var(--glassShadow); }
+  .switch .track { background:var(--track); border-color:transparent; }
+  .sc-key.editable { background:var(--glass); border-color:var(--glassBorder); }
+  .sc-key.editable:hover { background:var(--glassStrong); border-color:var(--glassBorder); }
+  .help-card {
+    border-radius:24px; background:var(--sheet);
+    -webkit-backdrop-filter:blur(28px) saturate(180%); backdrop-filter:blur(28px) saturate(180%);
+    border:1px solid var(--glassBorder);
+    box-shadow:0 24px 70px var(--sheetShadow);
+  }
 </style>
 </head>
 <body>
@@ -3924,8 +4136,8 @@ function createLauncherWindow() {
         <div class="sel-row">
           <select class="sel" id="flashSelect" onchange="changeFlash(this.value)">
             <option value="system">国内版 34.0.0.376（默认）</option>
-            <option value="bundled">国际版 32.0.0.344</option>
           </select>
+
           <button class="info-btn" onclick="openHelp('flash')" title="Flash 版本说明">说明</button>
         </div>
         <div class="field-label">游戏入口</div>
@@ -4005,13 +4217,15 @@ function createLauncherWindow() {
         <div class="sel-row">
           <select class="sel" id="captureModeSel" onchange="changeCaptureMode(this.value)">
             <option value="off">关闭</option>
-            <option value="stats">组织统计（Excel）</option>
-            <option value="full">全量抓包</option>
-            <option value="quiz">题库抓包（忍者检测）</option>
-            <option value="miao">题库抓包（喵问答）</option>
-            <option value="shop">商城特惠</option>
-            <option value="caiqi">彩旗献礼</option>
-            <option value="battlefield">战场的召唤</option>
+            <option value="stats">组织积分统计（Excel）</option>
+            <option value="quiz">火影题库收集（忍者测验）</option>
+            <option value="miao">火影题库收集（喵问答）</option>
+            <option value="shop">活动收集（商城特惠）</option>
+            <option value="caiqi">活动收集（彩旗献礼）</option>
+            <option value="battlefield">活动收集（战场的召唤）</option>
+            <option value="goal">资源采集（战力、体力、封印之卷）</option>
+            <option value="full">游戏全量捕获（开发分析）</option>
+
           </select>
           <button class="info-btn" onclick="openHelp('capture')" title="抓包模式说明">说明</button>
         </div>
@@ -4024,33 +4238,49 @@ function createLauncherWindow() {
       <div class="sec-title" id="secMaintenance">清理与维护</div>
       <div class="sheet-group">
         <div class="row" style="margin-top:0">
+          <span class="row-label">数据目录</span>
+          <button class="info-btn" onclick="openHelp('dataDir')" title="数据目录说明">说明</button>
+          <button class="info-btn" onclick="changeDataDir()" title="更改 / 放到安装目录旁 / 恢复默认 / 打开目录">更改</button>
+        </div>
+        <div class="row" style="margin-top:-4px">
+          <span class="row-hint" id="dataDirPath" style="display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">读取中…</span>
+        </div>
+        <div class="row">
           <span class="row-label">磁盘占用<span class="row-hint" id="maintSummary">点击「扫描」查看各项占用</span></span>
-          <button class="info-btn" onclick="openHelp('maintenance')" title="清理与维护说明">说明</button>
           <button class="info-btn" onclick="scanMaintenance()" id="maintScanBtn">扫描</button>
         </div>
         <div id="maintList"></div>
         <div class="row" id="maintActions" style="display:none">
           <span class="row-label">可释放<span class="row-hint" id="maintFree">0 B</span></span>
-          <button class="info-btn" onclick="revealUserData()" title="打开数据目录">打开目录</button>
           <button class="info-btn" onclick="runMaintenance()" id="maintRunBtn">清理选中</button>
         </div>
       </div>
+
 
       <div class="sec-title" id="secShortcuts">快捷键</div>
       <div class="sheet-group">
         <div class="row" style="margin-top:0">
           <span class="row-label">游戏窗口快捷键</span>
           <button class="info-btn" onclick="openHelp('shortcuts')" title="快捷键说明">说明</button>
+          <button class="info-btn" onclick="openShortcutSheet()">设置</button>
         </div>
-        <details class="shortcut-details" id="shortcutDetails">
-          <summary>自定义按键（10 项）</summary>
-          <div class="row-hint" id="shortcutHint">点击按键后按下新组合；Esc 取消</div>
-          <div id="shortcutList" class="shortcut-list"></div>
-          <div class="row">
-            <span class="row-label">恢复全部默认键位</span>
-            <button class="info-btn" onclick="resetShortcuts()">恢复默认</button>
-          </div>
-        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- 快捷键设置：盖在设置面板之上，关闭后回到设置，关闭设置才回到启动器 -->
+  <div class="sheet-mask shortcut-mask" id="shortcutMask"></div>
+  <section class="sheet shortcut-sheet" id="shortcutSheet">
+    <div class="sheet-head">
+      <div class="sheet-title"><span class="sheet-ico">&#9000;</span><span>快捷键设置</span></div>
+      <button class="sheet-close" id="btnShortcutClose">&#10005;</button>
+    </div>
+    <div class="sheet-body">
+      <div class="row-hint" id="shortcutHint" style="margin:0 2px 8px;">点击按键后按下新组合；Esc 取消。灰色「固定」不可修改。</div>
+      <div id="shortcutList" class="shortcut-list"></div>
+      <div class="row" style="margin-top:14px">
+        <span class="row-label">恢复全部默认键位</span>
+        <button class="info-btn" onclick="resetShortcuts()">恢复默认</button>
       </div>
     </div>
   </section>
@@ -4099,6 +4329,8 @@ function createLauncherWindow() {
       hiddenTimer = setTimeout(function () { hiddenBuf = ''; }, 3000);
     });
     const THEMES = ${JSON.stringify(THEMES)};
+    const SHORTCUT_GROUP_ORDER = ${JSON.stringify(shortcuts.GROUP_ORDER)};
+    const SHORTCUT_FIXED = ${JSON.stringify(shortcuts.fixed())};
     let curTheme = '${currentTheme}';
 
     function launchGame(url, name, launcherId) { ipcRenderer.send('launch-game', { url: url, name: name, launcherId: launcherId }); }
@@ -4275,7 +4507,47 @@ function createLauncherWindow() {
       });
     }
 
-    function revealUserData() { ipcRenderer.invoke('maintenance-reveal'); }
+    // ---------- 数据目录（一个「更改」按钮收下所有选项） ----------
+    // 路径太长时中间省略（保留盘符和末尾目录名），悬停看全路径
+    function shortPath(p, max) {
+      var LIMIT = max || 40;
+      if (!p || p.length <= LIMIT) return p;
+      var tail = 20;
+      var head = Math.max(6, LIMIT - tail - 1);
+      return p.slice(0, head) + '…' + p.slice(-tail);
+    }
+    function renderDataDir(info) {
+      var el = document.getElementById('dataDirPath');
+      if (!el) return;
+      if (!info || !info.current) { el.textContent = '读取失败'; return; }
+      var text = info.current;
+      if (info.migrating) text += '（重启后迁移到 ' + info.pending + '）';
+      el.textContent = shortPath(text, 40);
+      el.title = text;
+    }
+
+    function refreshDataDir() {
+      ipcRenderer.invoke('data-dir-info').then(renderDataDir).catch(function () {});
+    }
+    function handleDataDirResult(r) {
+      if (!r || r.canceled) return;
+      if (!r.ok) { window.alert('切换失败：' + (r.error || '未知原因')); return; }
+      refreshDataDir();
+      if (r.opened) return;
+      if (r.needRestart &&
+          window.confirm('数据目录已登记为：' + r.target +
+            '。需要重启启动器完成迁移：会把数据复制到新位置，并清空原位置的数据。现在重启？')) {
+        ipcRenderer.invoke('data-dir-restart');
+      } else if (r.needRestart) {
+        window.alert('已记录，下次启动启动器时自动迁移。');
+      }
+    }
+    function changeDataDir() {
+      ipcRenderer.invoke('data-dir-menu').then(handleDataDirResult).catch(function () {});
+    }
+    refreshDataDir();
+
+
 
     var shortcutList = [];
     var shortcutCaptureId = '';
@@ -4292,13 +4564,30 @@ function createLauncherWindow() {
       shortcutList = list;
       var box = document.getElementById('shortcutList');
       if (!box) return;
-      box.innerHTML = (shortcutList || []).map(function (item) {
-        return '<div class="row">' +
-          '<span class="row-label">' + escapeHtml(item.label) + '</span>' +
-          '<button class="info-btn" data-sid="' + escapeHtml(item.id) + '" onclick="captureShortcut(this)">' +
-          escapeHtml(item.chord) + '</button>' +
-          '</div>';
-      }).join('');
+      var groups = SHORTCUT_GROUP_ORDER || ['标签与账号', '窗口'];
+      var html = '';
+      groups.forEach(function (g) {
+        var acts = (shortcutList || []).filter(function (item) { return (item.group || '窗口') === g; });
+        var fixes = (SHORTCUT_FIXED || []).filter(function (item) { return item.group === g; });
+        if (!acts.length && !fixes.length) return;
+        html += '<div class="shortcut-group"><div class="shortcut-group-title">' + escapeHtml(g) + '</div>';
+        acts.forEach(function (item) {
+          html += '<div class="shortcut-row">' +
+            '<span class="shortcut-row-label">' + escapeHtml(item.label) + '</span>' +
+            '<button class="sc-key editable" data-sid="' + escapeHtml(item.id) + '" onclick="captureShortcut(this)">' +
+            escapeHtml(item.chord) + '</button>' +
+            '</div>';
+        });
+        fixes.forEach(function (item) {
+          html += '<div class="shortcut-row">' +
+            '<span class="shortcut-row-label">' + escapeHtml(item.label) +
+            '<span class="shortcut-fixed-tag">固定</span></span>' +
+            '<span class="sc-key fixed">' + escapeHtml(item.keys) + '</span>' +
+            '</div>';
+        });
+        html += '</div>';
+      });
+      box.innerHTML = html;
     }
 
     function setShortcutHint(text) {
@@ -4369,7 +4658,7 @@ function createLauncherWindow() {
             renderShortcuts(res.list);
           } else {
             setShortcutHint('不可用：' + ((res && res.error) || '未知错误'));
-            var cur = document.querySelector('#shortcutList .info-btn[data-sid="' + shortcutCaptureId + '"]');
+            var cur = document.querySelector('#shortcutList .sc-key[data-sid="' + shortcutCaptureId + '"]');
             if (cur) cur.textContent = '按下新组合…';
           }
         }).catch(function () {
@@ -4428,6 +4717,21 @@ function createLauncherWindow() {
       r.setProperty('--menuText', th.text);
       r.setProperty('--hover', th.hover);
       r.setProperty('--shadow', th.shadow);
+      // 切换主题时同步更新 Liquid Glass 材质（否则暗色主题仍沿用初始主题的浅色玻璃 → 白底白字）
+      r.setProperty('--glass', darkTheme ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.58)');
+      r.setProperty('--glassStrong', darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.82)');
+      r.setProperty('--glassBorder', darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.78)');
+      r.setProperty('--glassHi', darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.85)');
+      r.setProperty('--glassShadow', darkTheme ? 'rgba(0,0,0,0.42)' : 'rgba(31,41,55,0.08)');
+      r.setProperty('--sheet', darkTheme ? 'rgba(20,26,36,0.82)' : 'rgba(255,255,255,0.72)');
+      r.setProperty('--sheetShadow', darkTheme ? 'rgba(0,0,0,0.55)' : 'rgba(15,23,42,0.16)');
+      r.setProperty('--mask', darkTheme ? 'rgba(0,0,0,0.5)' : 'rgba(15,23,42,0.24)');
+      r.setProperty('--chip', darkTheme ? 'rgba(255,255,255,0.10)' : 'rgba(120,120,128,0.12)');
+      r.setProperty('--chipHover', darkTheme ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.22)');
+      r.setProperty('--track', darkTheme ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.2)');
+      r.setProperty('--glow1', darkTheme ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.72)');
+      r.setProperty('--glow2', darkTheme ? 'rgba(56,189,248,0.10)' : 'rgba(125,211,252,0.22)');
+      r.setProperty('--glow3', darkTheme ? 'rgba(139,92,246,0.10)' : 'rgba(196,181,253,0.22)');
       closeSelectMenus();
       const cards = document.querySelectorAll('.theme-card');
       for (let i = 0; i < cards.length; i++) {
@@ -4475,6 +4779,8 @@ function createLauncherWindow() {
 
     const sheet = document.getElementById('sheet');
     const mask = document.getElementById('sheetMask');
+    const shortcutMask = document.getElementById('shortcutMask');
+    const shortcutSheet = document.getElementById('shortcutSheet');
     function openSheet() {
       sheet.classList.add('open');
       mask.classList.add('open');
@@ -4484,23 +4790,116 @@ function createLauncherWindow() {
       syncSelectLabels();
     }
     function closeSheet() {
+      closeShortcutSheet();
+      stopSheetScroll();
       sheet.classList.remove('open');
       mask.classList.remove('open');
       document.body.classList.remove('sheet-open');
       cancelShortcut();
       closeSelectMenus();
     }
+    function openShortcutSheet() {
+      cancelShortcut();
+      renderShortcuts();
+      if (shortcutMask) shortcutMask.classList.add('open');
+      if (shortcutSheet) shortcutSheet.classList.add('open');
+    }
+    function closeShortcutSheet() {
+      stopSheetScroll();
+      cancelShortcut();
+      if (shortcutMask) shortcutMask.classList.remove('open');
+      if (shortcutSheet) shortcutSheet.classList.remove('open');
+    }
+
+    // ---------- 设置 / 快捷键面板平滑滚动 ----------
+    // 滚轮落在面板头部、底部留白或遮罩上也滚动最上层那个面板；
+    // 用 rAF 缓动让滚轮/触控板滚动有惯性、不跳一格，且滚到底会精确停在最大位置。
+    var scrollerMap = new WeakMap();
+    function scrollerFor(body) {
+      if (!body) return null;
+      var sc = scrollerMap.get(body);
+      if (sc) return sc;
+      var target = null;
+      var raf = 0;
+      var last = 0;
+      var maxOf = function () { return Math.max(0, body.scrollHeight - body.clientHeight); };
+      var tick = function (ts) {
+        var max = maxOf();
+        if (target == null) target = body.scrollTop;
+        if (target > max) target = max;
+        if (target < 0) target = 0;
+        var cur = body.scrollTop;
+        var diff = target - cur;
+        if (Math.abs(diff) < 0.6) {
+          body.scrollTop = target;
+          raf = 0; last = 0; target = null;
+          return;
+        }
+        var dt = last ? Math.min(48, Math.max(8, ts - last)) : 16;
+        last = ts;
+        body.scrollTop = cur + diff * (1 - Math.exp(-dt / 70));
+        raf = requestAnimationFrame(tick);
+      };
+      sc = {
+        by: function (delta) {
+          if (!delta) return;
+          if (!raf) {
+            target = body.scrollTop;
+            last = 0;
+            raf = requestAnimationFrame(tick);
+          }
+          var max = maxOf();
+          var base = target == null ? body.scrollTop : target;
+          target = Math.max(0, Math.min(max, base + delta));
+        },
+        stop: function () {
+          if (raf) cancelAnimationFrame(raf);
+          raf = 0; last = 0; target = null;
+        }
+      };
+      scrollerMap.set(body, sc);
+      return sc;
+    }
+    function activeSheetBody() {
+      if (shortcutSheet && shortcutSheet.classList.contains('open')) return shortcutSheet.querySelector('.sheet-body');
+      if (sheet && sheet.classList.contains('open')) return sheet.querySelector('.sheet-body');
+      return null;
+    }
+    function stopSheetScroll() {
+      [sheet, shortcutSheet].forEach(function (el) {
+        if (!el) return;
+        var body = el.querySelector('.sheet-body');
+        var sc = body && scrollerMap.get(body);
+        if (sc) sc.stop();
+      });
+    }
+    function onSheetWheel(e) {
+      var body = activeSheetBody();
+      if (!body) return;
+      e.preventDefault();
+      var delta = e.deltaY;
+      if (e.deltaMode === 1) delta *= 18;            // 行模式
+      else if (e.deltaMode === 2) delta *= body.clientHeight || 400; // 页模式
+      scrollerFor(body).by(delta);
+    }
+    [sheet, shortcutSheet, mask, shortcutMask].forEach(function (el) {
+      if (!el) return;
+      el.addEventListener('wheel', onSheetWheel, { passive: false });
+    });
+    var btnShortcutClose = document.getElementById('btnShortcutClose');
+    if (btnShortcutClose) btnShortcutClose.onclick = closeShortcutSheet;
+    if (shortcutMask) shortcutMask.onclick = closeShortcutSheet;
     // 外部请求直接打开设置（如异常退出提示里的「去更改」、游戏窗口「更多」入口）
     ipcRenderer.on('open-settings', function (e, section) {
       openSheet();
       if (!section) return;
       if (section === 'shortcuts') {
-        var details = document.getElementById('shortcutDetails');
-        if (details) details.open = true;
+        openShortcutSheet();
+        return;
       }
       var labels = { perf: '性能', maintenance: '清理与维护', shortcuts: '快捷键', capture: '抓包' };
       var label = labels[section] || section;
-      var body = document.querySelector('.sheet-body');
+      var body = document.querySelector('#sheet .sheet-body');
       if (!body) return;
       var titles = body.querySelectorAll('.sec-title');
       for (var i = 0; i < titles.length; i++) {
@@ -4513,6 +4912,13 @@ function createLauncherWindow() {
     // 点设置面板以外的任何位置（包括标题栏）都关闭面板
     document.addEventListener('mousedown', function (e) {
       if (!sheet.classList.contains('open')) return;
+      // 快捷键设置盖在设置之上：先关它，设置保留（关闭设置才回启动器）
+      if (shortcutSheet && shortcutSheet.classList.contains('open')) {
+        if (shortcutSheet.contains(e.target)) return;
+        if (helpMask && helpMask.classList.contains('open')) return;
+        closeShortcutSheet();
+        return;
+      }
       if (sheet.contains(e.target)) return;
       // 自绘下拉的菜单挂在 body 上，点选项不算“面板外”
       if (openSelectMenu && openSelectMenu.contains(e.target)) return;
@@ -4522,6 +4928,7 @@ function createLauncherWindow() {
     // 标题栏是系统拖拽区，事件到不了 DOM：用独立点击层接管
     var sheetTopCatch = document.getElementById('sheetTopCatch');
     if (sheetTopCatch) {
+      sheetTopCatch.addEventListener('wheel', onSheetWheel, { passive: false });
       sheetTopCatch.addEventListener('mousedown', function (e) {
         e.preventDefault();
         e.stopPropagation();
@@ -4529,9 +4936,22 @@ function createLauncherWindow() {
           closeHelp();
           return;
         }
+        if (shortcutSheet && shortcutSheet.classList.contains('open')) {
+          closeShortcutSheet();
+          return;
+        }
         closeSheet();
       });
     }
+    // Esc：快捷键设置 → 设置 → 启动器，逐层关闭；正在录制快捷键时由录制逻辑自己取消
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (shortcutCaptureId) return;
+      if (helpMask && helpMask.classList.contains('open')) return;
+      if (document.getElementById('noticeMask') && document.getElementById('noticeMask').classList.contains('open')) return;
+      if (shortcutSheet && shortcutSheet.classList.contains('open')) { closeShortcutSheet(); return; }
+      if (sheet && sheet.classList.contains('open')) closeSheet();
+    });
 
     // ---------- 自绘下拉框（避开系统白底下白字，统一主题样式） ----------
     var openSelectWrap = null;
@@ -4653,19 +5073,21 @@ function createLauncherWindow() {
       flash: {
         title: 'Flash 版本说明',
         html:
-          '<span class="h">国内版 34.0.0.376（默认）</span>' +
+          '<span class="h">国内版 34.0.0.376（默认，随安装包内置）</span>' +
           '<p>去掉广告与检测组件的纯净版，版本较新；部分机器可能提示「必要组件缺失 / 地区不相容」。</p>' +
-          '<span class="h">国际版 32.0.0.344</span>' +
-          '<p>Adobe 官方国际版，不依赖后台服务，进游戏最稳；版本较旧，个别新内容可能不兼容。</p>' +
+          '<span class="h">国际版（如 32.0.0.344，需导入）</span>' +
+          '<p>2.6.1 起安装包只带国内版 34。需要 32 国际版的，在隐藏设置（启动器空白处输入 kirito）里点「导入 Flash DLL」选 <code>pepflashplayer64_32_0_0_344.dll</code>，导入后这里就会出现「国际版 32.0.0.344」。</p>' +
+
           '<span class="h">怎么选</span>' +
-          '<p>默认用国内版即可；遇到不兼容再切国际版。切换后需重启启动器生效。</p>'
+          '<p>默认用国内版 34 即可；遇到不兼容再导入 32 并切换。切换后需重启启动器生效。</p>'
       },
+
       capture: {
         title: '抓包模式说明',
         html:
           '<span class="h">关闭</span>' +
           '<p>不抓包，性能最好（默认）。</p>' +
-          '<span class="h">组织统计（生成 Excel）</span>' +
+          '<span class="h">组织积分统计（Excel）</span>' +
           '<p>重启后进入游戏，依次打开下面 5 个界面（打开即会被记录）：</p>' +
           '<ol>' +
           '<li><span class="step-name">组织成员</span>：组织 → 组织成员</li>' +
@@ -4675,30 +5097,35 @@ function createLauncherWindow() {
           '<li><span class="step-name">忍战数据</span>：忍界大战参谋（或 跨服忍界大战接引忍者）→ 参与忍界大战（或 参加跨服忍界大战）→ 礼包分配</li>' +
           '</ol>' +
           '<p>抓包期间会略微卡顿，属正常现象。完成后：① 关闭「火影忍者」游戏窗口 ② 托盘图标右键 → 关闭启动器。退出后会自动在桌面「火影组织数据 / 日期」生成 6 张 Excel。</p>' +
-          '<span class="h">全量抓包（导出原始文件）</span>' +
-          '<p>重启后正常玩游戏即可，不会生成 Excel。退出启动器时把本次会话的全部原始网络数据导出到桌面「火影全量抓包 / 时间」，含 net-log（socket 原始字节）、http jsonl 与一份说明.txt。用于以后做更深入的数据分析；文件可能较大，分析完可自行删除。</p>' +
-          '<span class="h">题库抓包（忍者检测）</span>' +
+          '<span class="h">火影题库收集（忍者测验）</span>' +
           '<p>重启后找考官红豆做「忍者检测」，把 10 道题答完（答错的题也能抓，只是拿不到正确答案）。</p>' +
           '<p>完成后关闭游戏窗口，再走托盘「退出」，会在桌面「火影题库 / 忍者检测_时间.json」生成题库，内容为：题目、四个选项、正确选项。</p>' +
           '<p>因为同一道题的选项顺序每次可能不同，正确选项存的是选项原文，不是 A/B/C/D；本次答错的题正确选项为空字符串。</p>' +
-          '<span class="h">题库抓包（喵问答）</span>' +
+          '<span class="h">火影题库收集（喵问答）</span>' +
           '<p>重启后参加「喵问答」活动，把题答完。退出后在桌面「火影题库 / 喵问答_时间」生成 questions.json 和 images 文件夹。</p>' +
           '<p>每条记录含：题干、四个选项、正确答案（答对才有）、我选的选项、活动加成排除的错误选项、配图路径。带图的题会把图片一起存到 images 里，文件名形如 03_10082.png（题号_资源ID）。</p>' +
           '<p>协议本身不传正确答案（服务端判分），所以答错的题 answer 为空，但 bonusRemoved 一定是错误选项，可用排除法；同一道题多答几轮即可逐步补齐答案。</p>' +
-          '<span class="h">商城特惠（导出 JSON + 图片）</span>' +
+          '<span class="h">活动收集（商城特惠）</span>' +
           '<p>重启后进入游戏，打开「商城特惠」面板，<b>把 16 张商品卡片上下滚动一遍</b>（滚动到哪张，游戏才会去下载哪张的图标），然后关闭游戏窗口、走托盘「退出」。</p>' +
           '<p>导出到桌面「火影商城特惠 / 商城特惠_时间」，含：商城特惠.json（活动时间、当日窗口、每件商品的每日限购 / 已购 / 剩余 / 折扣价 / 时间范围）、商城特惠.txt（同内容的可读表格，所有时间都带星期）、images 文件夹（商品图标）。</p>' +
           '<p>时间一律按服务器时间（UTC+8）换算，不受本机时区影响；每日限购每天 05:00 刷新，当日窗口即「当天 05:00 ~ 次日 04:59:59」。</p>' +
           '<p>物品图标只能来自游戏真实请求，没法按 ID 拼地址；没滚到的卡片会显示为缺失，重新抓一次并把卡片滚全即可。</p>' +
-          '<span class="h">彩旗献礼（导出 JSON + 图片）</span>' +
+          '<span class="h">活动收集（彩旗献礼）</span>' +
           '<p>重启后进入游戏，打开「彩旗献礼 → 纪念商店」，<b>把每个商品卡片都悬停一遍</b>（忍者碎片会请求头像，所有商品都会请求图标），然后关闭游戏窗口、走托盘「退出」。</p>' +
           '<p>导出到桌面「火影彩旗献礼 / 彩旗献礼_时间」，含：彩旗献礼.json（活动时间、每件商品的价格 / 限购 / 说明 / 掉落 / 忍者技能 / 通灵兽属性）、彩旗献礼.txt（按忍者碎片 / 通灵兽 / 礼包 / 技能书 / 材料 / 勾玉分组）、images 文件夹（商品图标）。</p>' +
           '<p>忍者碎片对应的忍者会优先用悬停时请求的头像 ID 校正，避免同名形态（如不同版本的「自来也」「波风水门」）配错技能。</p>' +
-          '<span class="h">战场的召唤（导出 JSON + 图片）</span>' +
+          '<span class="h">活动收集（战场的召唤）</span>' +
           '<p>重启后进入游戏，打开「战场的召唤 → 兑换商店」，浏览两边的「波风之力 / 宇智波之力」商品，然后关闭游戏窗口、走托盘「退出」。</p>' +
           '<p>导出到桌面「火影战场的召唤 / 战场的召唤_时间」，含：战场的召唤.json（活动结束时间、两阵营商品、价格 / 限购 / 兑换内容 / 说明 / 掉落）、战场的召唤.txt（按阵营分组）、images 文件夹（兑换物品图标）。</p>' +
           '<p>价格单位是活动贡献材料「波风之力 / 宇智波之力」，不是元宝或点券；材料本身没有物品名与独立图标。</p>' +
+          '<span class="h">资源采集（战力、体力、封印之卷）</span>' +
+          '<p>重启后正常进游戏（建议再打开一次背包，确保抓到物品数量），然后关闭游戏窗口、走托盘「退出」。</p>' +
+          '<p>只采集数据、不做任何推算。导出到桌面「火影目标测算 / 目标测算_时间 / 目标测算.json」，含：抓取时间、区服、账号、角色名、等级、注册时间、战力、战力排名、体力药水（恢复 50 点 / 恢复 10 点）与合计点数、封印之卷。</p>' +
+          '<p>时间统一按服务器时间（UTC+8）写成「2026-12-11 13:52:18」，不带星期等附加文字，方便直接当数据导入；注册时间取抓到的角色创建时间。没抓到的项留空，并在同目录的「导出诊断.txt」里写明原因。</p>' +
+          '<span class="h">游戏全量捕获（开发分析）</span>' +
+          '<p>重启后正常玩游戏即可，不会生成 Excel。退出启动器时把本次会话的全部原始网络数据导出到桌面「火影全量抓包 / 时间」，含 net-log（socket 原始字节）、http jsonl 与一份说明.txt。用于以后开发其他抓包模式时分析数据；文件可能较大，分析完可自行删除。</p>' +
           '<span class="h">通用</span>' +
+
           '<p>切换模式后需重启启动器生效；导出必须走托盘「退出」，直接关窗口会导致数据写不完、导不出。</p>' +
           '<p>抓包缓存可在「抓包 → 抓包缓存 → 清理」一键删除；日志、资源缓存等更多清理项见「清理与维护」。</p>'
       },
@@ -4769,7 +5196,7 @@ function createLauncherWindow() {
           '<span class="h">注意</span>' +
           '<p>只缓存资源文件，不缓存账号、登录凭证、协议封包，不改游戏逻辑。游戏更新用的 <code>entry.swf</code> / <code>resource.cfg</code> 不会被缓存，所以不会卡住游戏自身的版本更新。</p>' +
           '<p>火影 OL 内部活动的 <code>assets/miniGame</code> / <code>flash/miniGame</code> 资源及 <code>NinjaJigsaw.swf</code> 保留官方加载地址，不经过启动器共享缓存代理，避免影响拼图图片与初始化；其它资源仍使用共享缓存。浏览器自身的 HTTP 缓存按正常规则管理。</p>' +
-          '<p>缓存目录：<code>%APPDATA%\\naruto-online-launcher\\res-cache</code>。开关立即影响后续请求；已加载的旧资源不会自动卸载，需要重新进入游戏，不必清空缓存或账号数据。</p>'
+          '<p>缓存目录：<code>%APPDATA% / naruto-online-launcher / res-cache</code>。开关立即影响后续请求；已加载的旧资源不会自动卸载，需要重新进入游戏，不必清空缓存或账号数据。</p>'
       },
       software: {
         title: '兼容模式说明',
@@ -4804,6 +5231,22 @@ function createLauncherWindow() {
           '<span class="h">固定百分比</span>' +
           '<p>高分屏上如果系统放大让界面显得太大，选 100% 可以完全避开系统放大（窗口会偏小）。</p>'
       },
+      dataDir: {
+        title: '数据目录说明',
+        html:
+          '<p>账号、登录凭证、游戏缓存、抓包与日志都放在「数据目录」里。默认在 <code>%APPDATA% / naruto-online-launcher</code>，点「更改」可以换。</p>' +
+          '<span class="h">「更改」里的选项</span>' +
+          '<p><b>选择文件夹…</b>：选任意可写目录。</p>' +
+          '<p><b>放到安装目录旁</b>：数据放在安装目录的<b>上一级</b>（例如 <code>D:/Games/NarutoOnlineLauncher-Data</code>），' +
+          '不在安装目录<b>里面</b>，所以更新、覆盖安装、卸载都不会动它。装在 <code>C:/Program Files</code> 时没有写权限，会提示换目录。</p>' +
+          '<p><b>恢复默认 / 打开目录</b>：已经改过位置时显示「恢复默认」；在默认位置时显示「打开目录」。</p>' +
+          '<span class="h">迁移怎么发生</span>' +
+          '<p>运行中文件被浏览器占用，所以迁移在<b>下次启动的最早时刻</b>完成：先复制到新位置并校验，成功后清空原位置（只留一个几百字节的 <code>data-dir.json</code> 指路文件）。任何一步失败都会回滚，原位置的数据一个都不动。</p>' +
+          '<span class="h">自动清理（只动缓存）</span>' +
+          '<p>游戏资源缓存最多保留 <b>2GB</b>、配置表缓存 <b>512MB</b>、抓包保留最新 1 份（3 天 / 500MB）' +
+          '，超过才从最旧的文件淘汰。' +
+          '<b>登录凭证（Cookies / 会话分区 / accounts.dat）、配置与游戏设置（config.json / Local Storage）永远不会被自动清理。</b></p>'
+      },
       maintenance: {
         title: '清理与维护说明',
         html:
@@ -4814,19 +5257,21 @@ function createLauncherWindow() {
           '<p>账号与登录凭证（<code>accounts.dat</code>）、配置（<code>config.json</code>）、当前奥义视频（<code>aoyi/videos</code> 与 <code>manifest.json</code>）都不在清理范围内。</p>' +
           '<span class="h">会话分区</span>' +
           '<p><code>Partitions/qq-&lt;QQ号&gt;</code> 是账号登录态。只要该 QQ 还保存在账号列表里，对应分区就显示为锁定、不可勾选、永不删除；其它分区默认不勾选，需要手动选择后才会清理。</p>' +
+          '<span class="h">凭证与设置永不自动清理</span>' +
+          '<p>Cookies、会话分区、<code>accounts.dat</code>、<code>config.json</code>、Local Storage（游戏内设置）都不在自动清理范围内，只能由你在本页手动勾选后才会动。</p>' +
           '<span class="h">清理后</span>' +
-          '<p>删除资源/配置缓存不会损坏游戏，下次进入会自动重新下载；删除日志不影响运行。个别文件被占用时会提示失败，关闭游戏或稍后重试即可。</p>'
+          '<p>删除资源/配置缓存不会损坏游戏，下次进入会自动重新下载；删除日志不影响运行。个别文件被占用时会提示失败，关闭游戏或稍后重试即可。' +
+          '「Electron 缓存」「会话分区缓存」清理后立刻又会多出几 MB，这是浏览器运行中正常写入的，不是残留。</p>'
       },
       shortcuts: {
         title: '快捷键说明',
         html:
-          '<p>游戏窗口的常用操作可以改键。点击当前按键后直接按新组合，Esc 取消。</p>' +
-          '<span class="h">可改的动作</span>' +
-          '<p>刷新、新建/关闭标签、关闭窗口、切换标签、显示/隐藏标签栏或账号栏、静音、打开更多侧栏。</p>' +
-          '<span class="h">保留键（不可占用）</span>' +
-          '<p><code>F9</code> 老板键、<code>F11</code> 全屏、<code>Esc</code>、<code>Ctrl+方向键</code>（透明度/变速）、<code>Alt+1~9</code>（固定切标签）、<code>Ctrl+Shift+B</code>（备用老板键）。</p>' +
+          '<p>游戏窗口里的快捷键分两组展示：<b>标签与账号</b>、<b>窗口</b>。点设置里的「设置」打开快捷键面板，点一下当前按键再按新组合即可修改；Esc 取消。</p>' +
+          '<span class="h">固定快捷键</span>' +
+          '<p>带「固定」标记的按键不能改：<code>Alt+1~9</code> 切标签、<code>Ctrl+R</code> 备用刷新、<code>Ctrl+方向键</code> 调透明度/变速、<code>F11</code> 全屏、<code>F9</code> / <code>Ctrl+Shift+B</code> 老板键、<code>Esc</code> 关闭弹层或转给游戏。</p>' +
           '<span class="h">规则</span>' +
-          '<p>不能与其它动作重复；纯字母/数字（不带 Ctrl/Alt/Shift）会吞掉游戏输入，不允许。冲突或保留键会立即提示且不保存。「恢复默认」可一键还原。</p>'
+          '<p>可改的按键不能和别的动作重复；纯字母/数字（不带 Ctrl/Alt/Shift）会吞掉游戏输入，不允许。冲突会立即提示且不保存；「恢复默认」可一键还原。</p>' +
+          '<p>游戏窗口「更多 → 工具 → 操作说明」里显示的是同一份快捷键清单（含固定键），不会出现一边有一边没有。</p>'
       },
       trimMemory: {
         title: '后台内存裁剪说明',
@@ -4967,20 +5412,35 @@ function createLauncherWindow() {
     document.getElementById('btnSheetClose').onclick = closeSheet;
     mask.onclick = closeSheet;
 
-    // 鼠标在面板外的遮罩区域滚动时，也把设置内容跟着滚（否则会以为"滚动坏了"）
-    mask.addEventListener('wheel', function (e) {
-      const b = document.querySelector('.sheet-body');
-      if (!b) return;
-      b.scrollTop += e.deltaY;
-      e.preventDefault();
-    }, { passive: false });
+    // 平滑滚动统一由上面的 onSheetWheel 接管（面板 + 遮罩）
 
     ipcRenderer.on('theme-changed', function (e, t) { applyTheme(t); });
+    // Flash 版本下拉：内置 34 固定一项；隐藏设置里导入过就多一项「国际版 <版本>」
+
+    function renderFlashOptions(status) {
+      const s = document.getElementById('flashSelect');
+      if (!s || !status) return;
+      const builtin = status.builtinVersion || '34.0.0.376';
+      const imported = status.imported || null;
+      let html = '<option value="system">国内版 ' + builtin + '（默认）</option>';
+      if (imported) {
+        html += '<option value="imported">国际版 ' + escapeHtml(imported.version || '') + '</option>';
+      } else if (status.current === 'imported' || status.importedStale) {
+        html += '<option value="system" disabled>国际版（插件已丢失，请重新导入）</option>';
+
+      }
+      s.innerHTML = html;
+      s.value = (status.current === 'imported' && imported) ? 'imported' : 'system';
+      syncSelectLabels();
+    }
+    ipcRenderer.invoke('flash-status').then(renderFlashOptions).catch(function () {});
+    ipcRenderer.on('flash-options', function (e, status) { renderFlashOptions(status); });
     ipcRenderer.on('flash-choice', function (e, c) {
       const s = document.getElementById('flashSelect');
-      if (s) s.value = c || 'system';
+      if (s && s.querySelector('option[value="' + c + '"]')) s.value = c;
       syncSelectLabels();
     });
+
     ipcRenderer.on('capture-mode-state', function (e, mode) {
       const s = document.getElementById('captureModeSel');
       if (s) s.value = mode || 'off';
@@ -5068,8 +5528,25 @@ function createLauncherWindow() {
       setOnline('onlineMini', data && data.mini);
     });
 
+    // 轻提示：启动期不再用系统弹窗打断用户（账号存储等异常走这里 + launcher.log）
+    function showLauncherToast(text, isError) {
+      const el = document.getElementById('launcherToast');
+      if (!el) return;
+      el.textContent = text;
+      el.style.display = 'block';
+      if (isError) { el.style.background = '#2a1414'; el.style.color = '#ffb4b4'; el.style.borderColor = '#7a2a2a'; }
+      else { el.style.background = '#12222e'; el.style.color = '#a8d8ff'; el.style.borderColor = '#2a4a63'; }
+      clearTimeout(window.__launcherToastT);
+      window.__launcherToastT = setTimeout(function () { el.style.display = 'none'; }, isError ? 12000 : 5000);
+    }
+    ipcRenderer.on('launcher-toast', function (e, payload) {
+      const data = (typeof payload === 'string') ? { text: payload } : (payload || {});
+      showLauncherToast(data.text || '', !!data.error);
+    });
+
     document.addEventListener('DOMContentLoaded', function () { applyTheme(curTheme); });
   </script>
+<div id="launcherToast" style="position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:520px;padding:9px 14px;border-radius:8px;background:#2a1414;color:#ffb4b4;border:1px solid #7a2a2a;font-size:12px;line-height:1.6;display:none;z-index:9999;white-space:pre-wrap;box-shadow:0 6px 18px rgba(0,0,0,.45)"></div>
 </body>
 </html>`;
 
@@ -5085,12 +5562,15 @@ function createLauncherWindow() {
     launcherWindow.webContents.send('trim-memory-state', config.trimBackgroundMemory !== false);
     launcherWindow.webContents.send('game-entry-state', normalizeGameEntry(config.gameEntry));
     launcherWindow.webContents.send('flash-quality-state', normalizeFlashQuality(config.flashQuality));
+
     launcherWindow.webContents.send('render-config-state', getRenderConfig());
     launcherWindow.webContents.send('ui-scale-state', normalizeUiScale(config.uiScale));
     launcherWindow.webContents.send('software-render-state', !!config.softwareRender);
     // 窗口重建时补发在线人数，避免空白
     const lastOnline = online.getLast();
     launcherWindow.webContents.send('online-update', lastOnline || { fire: null, mini: null });
+    // 启动早期攒下的提示（例如账号存储异常）在这里补发，避免用系统弹窗打断开机
+    flushLauncherToasts();
   });
 
   // 关闭即销毁（不再 hide）：玩游戏时启动器不必常驻一个渲染进程，托盘可随时重新打开。
@@ -5307,11 +5787,33 @@ function createGameWindow(url, gameName, account, opts) {
 
   attachWindowWatch(win.webContents, winLabel + ' host');
   attachShortcuts(win.webContents, win);
+  // 【画质关键】<webview> 的 webpreferences 属性**不接受** nodeIntegrationInSubFrames（Electron 11 实测忽略），
+  // 只能在 guest 创建前通过 will-attach-webview 改 webPreferences。
+  // 不改的话 preload 只在主 frame 执行：凭证直连是顶层页面（画质正常），
+  // 而账号密码 / 扫码 / 快捷登录走「QQ 游戏大厅」入口，游戏被塞在大厅页的 iframe 里 → 补丁进不去 → 永远「高」。
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    try {
+      webPreferences.nodeIntegrationInSubFrames = true;
+      logQualityRaw('webview preload=' + String((params && params.preload) || '') +
+        ' subFrames=true');
+    } catch (e) { /* ignore */ }
+  });
   win.webContents.on('did-attach-webview', (event, guest) => {
+
     attachWindowWatch(guest, winLabel + ' webview');
     attachShortcuts(guest, win);
     attachCredentialCapture(guest);
     attachFlashQualityPatch(guest);
+    // 画质兜底：每份新文档 dom-ready 后再注入一遍补丁源码。
+    // 预加载只在「文档创建前」挂得上，解析期写死的 embed 只能靠这层 + preload 里的重建救回来。
+    try {
+      guest.on('did-start-navigation', (e, url, isInPlace, isMainFrame) => {
+        if (isMainFrame === false || isInPlace) return;
+        qualityFixupState.delete(guest.id);
+      });
+      guest.on('dom-ready', () => injectQualityFixup(guest));
+    } catch (e) { /* ignore */ }
+
     // Flash PPAPI 崩溃：主进程也留一条日志，并先把倍率降回 1x
     try {
       guest.on('plugin-crashed', (e, name, version) => {
@@ -5422,7 +5924,9 @@ function createGameWindow(url, gameName, account, opts) {
         muted: isAudioMuted,
         audioVolume: normalizeAudioVolume(config.audioVolume),
         speedUi: config.speedUi === 'toolbar' ? 'toolbar' : 'panel',
-        shortcuts: shortcuts.getList(config.shortcuts)
+        shortcuts: shortcuts.getList(config.shortcuts),
+        shortcutFixed: shortcuts.fixed(),
+        shortcutGroups: shortcuts.GROUP_ORDER
       });
     }
 
@@ -6060,21 +6564,6 @@ ipcMain.on('launch-game', (event, data) => {
   }
 });
 
-// 各启动项独立偏好：只写 config.launcherPrefs[launcherId]，不影响其它启动项
-ipcMain.on('set-launcher-pref', (event, launcherId, key, value) => {
-  const id = String(launcherId || '').replace(/[^a-z0-9-]/gi, '');
-  const k = String(key || '');
-  if (!id || !/^[a-z][a-z0-9]{0,30}$/i.test(k) || k === '__proto__' || k === 'constructor') return;
-  if (!config.launcherPrefs || typeof config.launcherPrefs !== 'object' || Array.isArray(config.launcherPrefs)) {
-    config.launcherPrefs = {};
-  }
-  const pref = (config.launcherPrefs[id] && typeof config.launcherPrefs[id] === 'object')
-    ? config.launcherPrefs[id] : {};
-  pref[k] = value;
-  config.launcherPrefs[id] = pref;
-  saveConfig();
-});
-
 // 内存监控：game.html 定时上报各标签 webContentsId，超阈值回传提示重载
 // 强杀残留的 Flash (PPAPI) 插件进程，避免长时间全屏后僵尸进程占用 GPU 表面导致白屏
 function killFlashPluginProcesses() {
@@ -6508,9 +6997,11 @@ app.whenReady().then(async () => {
     log('[capture] 彩旗献礼抓包已开启（net-log + CDP）');
   } else if (CAPTURE_MODE === 'battlefield') {
     log('[capture] 战场的召唤抓包已开启（net-log + CDP）');
-  } else if (CAPTURE_MODE === 'stats') {
-    log('[capture] 组织统计抓包已开启（net-log）');
+  } else if (CAPTURE_MODE === 'goal') {
+    log('[capture] 目标测算抓包已开启（net-log）');
   }
+
+
 
   // 在线人数上报（服务端不可达时静默失败，界面显示 --）
   online.init({
@@ -6588,6 +7079,20 @@ app.whenReady().then(async () => {
     }
   }, 3000);
 
+  // 体积裁剪：30 秒后再做（不抢开局资源），按设置里的「自动清理」档位
+  setTimeout(() => {
+    try {
+      const profile = normalizeStorageProfile(config.storageProfile);
+      if (profile === 'off') return;
+      maintenance.trim(app.getPath('userData'), profile).then((r) => {
+        if (r && r.bytes > 0) {
+          log('[storage] 自动清理（' + profile + '）释放 ' + (r.bytes / 1048576).toFixed(1) + ' MB', 'WARN');
+        }
+      }).catch(() => {});
+    } catch (e) { /* ignore */ }
+  }, 30000);
+
+
   // 显卡进程崩溃（真实崩溃）→ 启动后提示一次；异常退出标记不再提示
   if (config.gpuCrashAt) {
     const crashAt = config.gpuCrashAt;
@@ -6662,12 +7167,35 @@ app.whenReady().then(async () => {
   });
   
 
-  // Flash 版本选择：内置国际版 / 内置国内版
+  // Flash 版本选择：内置 34 / 用户导入的版本
   ipcMain.on('set-flash-choice', async (event, choice) => {
-    config.flashChoice = (choice === 'system') ? 'system' : 'bundled';
+    let next = 'system';
+    if (choice === 'imported' || choice === 'bundled') {
+      const info = config.importedFlash;
+      if (!info || !fs.existsSync(importedFlashPath(info))) {
+        broadcastFlashOptions();
+        config.flashChoice = 'system';
+        saveConfig();
+        await dialog.showMessageBox({
+          type: 'warning',
+          title: '还没有导入 Flash',
+          message: '尚未导入 Flash 插件。',
+          detail: '先在隐藏设置（启动器空白处输入 kirito）里点「导入 Flash DLL」，导入后再回来切换。',
+          buttons: ['知道了']
+        });
+        return;
+      }
+      next = 'imported';
+    }
+    config.flashChoice = next;
     saveConfig();
+    broadcastFlashOptions();
     log('Flash 版本已切换为: ' + config.flashChoice);
-    const label = (config.flashChoice === 'system') ? '内置国内版 34.0.0.376（纯净版）' : '内置国际版 32.0.0.344';
+    const imported = config.importedFlash || {};
+    const label = (next === 'imported')
+      ? ('国际版 ' + (imported.version || ''))
+      : ('国内版 ' + BUILTIN_FLASH_VERSION + '（默认）');
+
     const { response } = await dialog.showMessageBox({
       type: 'info',
       title: 'Flash 版本切换',
@@ -6680,6 +7208,61 @@ app.whenReady().then(async () => {
       app.quit();
     }
   });
+
+  // Flash 状态（主设置下拉 + 隐藏设置共用）
+  ipcMain.handle('flash-status', () => flashStatusPayload());
+
+  // 隐藏设置：导入 Flash 插件 DLL
+  ipcMain.handle('flash-import', async () => {
+    const parent = aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()
+      ? aoyiManagerWindow
+      : (launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined);
+    const picked = await dialog.showOpenDialog(parent, {
+      title: '选择 Flash 插件 DLL（pepflashplayer64_x_x_x_x.dll）',
+      filters: [{ name: 'Flash 插件', extensions: ['dll'] }],
+      properties: ['openFile']
+    });
+    if (picked.canceled || !picked.filePaths || !picked.filePaths[0]) return { canceled: true };
+    const src = picked.filePaths[0];
+    const check = validateFlashDll(src);
+    if (!check.ok) return { ok: false, error: check.error };
+    try {
+      fs.mkdirSync(importedFlashDir(), { recursive: true });
+      // 先删掉旧的导入文件，避免同一版本重复堆积
+      const prev = config.importedFlash;
+      if (prev && prev.file && prev.file !== check.file) {
+        try { fs.unlinkSync(importedFlashPath(prev)); } catch (e) { /* ignore */ }
+      }
+      const dest = path.join(importedFlashDir(), check.file);
+      fs.copyFileSync(src, dest);
+      config.importedFlash = {
+        version: check.version,
+        file: check.file,
+        importedAt: new Date().toISOString()
+      };
+      saveConfig();
+      log('[flash] 已导入 Flash 插件: ' + check.version + ' (' + check.file + ')');
+    } catch (e) {
+      return { ok: false, error: '保存导入文件失败：' + e.message };
+    }
+    broadcastFlashOptions();
+    return { ok: true, version: check.version, file: check.file };
+  });
+
+  // 隐藏设置：移除已导入的 Flash
+  ipcMain.handle('flash-remove', async () => {
+    const info = config.importedFlash;
+    if (!info) return { ok: true, removed: false };
+    try { fs.unlinkSync(importedFlashPath(info)); } catch (e) { /* 文件本来就不在 */ }
+    config.importedFlash = null;
+    if (config.flashChoice === 'imported') config.flashChoice = 'system';
+    saveConfig();
+    try { fs.rmdirSync(importedFlashDir()); } catch (e) { /* 目录非空或不存在 */ }
+    broadcastFlashOptions();
+    log('[flash] 已移除导入的 Flash 插件');
+    return { ok: true, removed: true };
+  });
+
   
   // 抓包模式：写入 config，需重启生效（net-log 开关需在 app ready 前设置）
   ipcMain.on('set-capture-mode', async (event, mode) => {
@@ -6689,14 +7272,16 @@ app.whenReady().then(async () => {
     captureModeForUi = mode;
     saveConfig();
     const label = ({
-      stats: '组织统计（生成 Excel）',
-      full: '全量抓包（导出原始文件）',
-      quiz: '题库抓包（忍者检测）',
-      miao: '题库抓包（喵问答）',
-      shop: '商城特惠（导出 JSON + 图片）',
-      caiqi: '彩旗献礼（导出 JSON + 图片）',
-      battlefield: '战场的召唤（导出 JSON + 图片）'
+      stats: '组织积分统计（Excel）',
+      full: '游戏全量捕获（开发分析）',
+      quiz: '火影题库收集（忍者测验）',
+      miao: '火影题库收集（喵问答）',
+      shop: '活动收集（商城特惠）',
+      caiqi: '活动收集（彩旗献礼）',
+      battlefield: '活动收集（战场的召唤）',
+      goal: '资源采集（战力、体力、封印之卷）'
     })[mode] || '关闭';
+
     log('[capture] 抓包模式已切换为: ' + mode);
     const { response } = await dialog.showMessageBox({
       type: 'info',
@@ -6725,8 +7310,10 @@ app.whenReady().then(async () => {
   });
 
   // QQ 群：按顺序探测人数，满员自动切下一个群
+  // limit = 该群容量上限（QQ 群容量档位：500 / 1000 / 2000），按群实际升级后的容量填写，
+  // 否则人数一超过旧上限就会被误判「已满」而跳到下一个群。
   const QQ_GROUP_INVITES = [
-    { name: '一群', url: 'https://qm.qq.com/q/kHOKaFZRqo', limit: 500 },
+    { name: '一群', url: 'https://qm.qq.com/q/kHOKaFZRqo', limit: 1000 },
     { name: '二群', url: 'https://qm.qq.com/q/5vnXehk6fC', limit: 500 }
   ];
   let qqGroupProbing = false;
@@ -6741,8 +7328,15 @@ app.whenReady().then(async () => {
           "(function(){var el=document.querySelector('.member-count');return el?String(el.textContent||''):'';})()",
           true
         ).then((text) => {
-          const m = /(\d+)\s*人/.exec(text || '');
-          if (m) return resolve(Number(m[1]));
+          const raw = String(text || '');
+          let count = null;
+          const frac = /(\d+)\s*\/\s*(\d+)/.exec(raw);   // 兼容「625/1000人」：第一个数是当前人数
+          if (frac) count = Number(frac[1]);
+          else {
+            const m = /(\d+)\s*人/.exec(raw);
+            if (m) count = Number(m[1]);
+          }
+          if (count !== null) return resolve(count);
           if (Date.now() >= deadline) return resolve(null);
           setTimeout(tick, 250);
         }).catch(() => {
@@ -7000,14 +7594,121 @@ app.whenReady().then(async () => {
     return { results: results, freed: freed };
   });
 
-  ipcMain.handle('maintenance-reveal', async () => {
+  // ---------- 数据目录 ----------
+
+  // 「安装目录旁边」：不在 $INSTDIR 里，NSIS 升级/覆盖安装/卸载都不会碰（卸载钩子另行询问）。
+  function installSiblingDataDir() {
     try {
-      await shell.openPath(app.getPath('userData'));
-      return true;
+      const exeDir = path.dirname(app.getPath('exe'));
+      return path.join(path.dirname(exeDir), 'NarutoOnlineLauncher-Data');
+    } catch (e) { return ''; }
+  }
+
+  function dataDirInfo() {
+    const current = app.getPath('userData');
+    const state = dataDirCore.readState(DEFAULT_USER_DATA_DIR);
+    const sibling = installSiblingDataDir();
+    return {
+      current: current,
+      defaultDir: DEFAULT_USER_DATA_DIR,
+      installSibling: sibling,
+      installSiblingWritable: false,   // 不再在只读查询里 isWritable（它会建目录+写探针，产生副作用）
+      configured: state.dir || '',
+      pending: state.pending || '',
+      bootError: state.error || '',
+      startupError: DATA_DIR_STARTUP.error || '',
+      startupNotice: DATA_DIR_STARTUP.notice || '',
+      isDefault: dataDirCore.samePath(current, DEFAULT_USER_DATA_DIR),
+      migrating: !!state.pending
+    };
+  }
+
+  // 只登记「待迁移」，真正的复制在下次启动最早时刻做（运行中文件被 Chromium 占用）
+  function scheduleDataDir(target) {
+    const dir = dataDirCore.normalizeDir(target);
+    if (!dir) return { ok: false, error: '目录无效' };
+    if (dataDirCore.samePath(dir, app.getPath('userData'))) {
+      return { ok: false, error: '目标目录就是当前目录' };
+    }
+    if (!dataDirCore.isUsableTarget(dir)) {
+      return { ok: false, error: '目标目录不是空的，请换一个空文件夹' };
+    }
+    if (!dataDirCore.isWritable(dir)) {
+      return { ok: false, error: '目标目录不可写（安装在 Program Files 时需要换到可写目录）' };
+    }
+    if (!dataDirCore.writeState(DEFAULT_USER_DATA_DIR, { dir: dataDirCore.readState(DEFAULT_USER_DATA_DIR).dir, pending: dir })) {
+      return { ok: false, error: '写入数据目录引导文件失败' };
+    }
+    log('[datadir] 已排队迁移 → ' + dir, 'WARN');
+    return { ok: true, target: dir, needRestart: true };
+  }
+
+  ipcMain.handle('data-dir-info', () => {
+    try { return dataDirInfo(); } catch (e) { return { error: e.message }; }
+  });
+
+  async function pickDataDir() {
+    const res = await dialog.showOpenDialog(launcherWindow || undefined, {
+      title: '选择数据目录（会迁移现有数据）',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (!res || res.canceled || !res.filePaths || !res.filePaths.length) return { ok: false, canceled: true };
+    return scheduleDataDir(res.filePaths[0]);
+  }
+
+  // 界面上只有一个「更改」按钮：所有选项都收进这个原生选择框
+  ipcMain.handle('data-dir-menu', async () => {
+    try {
+      const info = dataDirInfo();
+      const buttons = ['选择文件夹…', '放到安装目录旁', info.isDefault ? '打开目录' : '恢复默认', '取消'];
+      const res = await dialog.showMessageBox(launcherWindow || undefined, {
+        type: 'question',
+        title: '数据目录',
+        message: '当前：' + info.current,
+        detail: '账号、登录凭证、缓存、抓包与日志都在这个目录里。'
+          + '放到安装目录旁不会影响更新和覆盖安装。',
+        buttons: buttons,
+        defaultId: 0,
+        cancelId: 3,
+        noLink: true
+      });
+      if (res.response === 0) return await pickDataDir();
+      if (res.response === 1) {
+        const dir = installSiblingDataDir();
+        if (!dir) return { ok: false, error: '取不到安装目录' };
+        return scheduleDataDir(dir);
+      }
+      if (res.response === 2) {
+        if (info.isDefault) {
+          try { await shell.openPath(info.current); } catch (e) { /* ignore */ }
+          return { ok: true, opened: true };
+        }
+        return scheduleDataDir(DEFAULT_USER_DATA_DIR);
+      }
+      return { ok: false, canceled: true };
     } catch (e) {
-      return false;
+      return { ok: false, error: e.message };
     }
   });
+
+
+
+  // 重启以完成迁移：先把账号/配置落盘，再 relaunch
+  ipcMain.handle('data-dir-restart', async () => {
+    try {
+      flushAccountSaveSync();
+      saveConfig();
+      flushLogBuffer();
+    } catch (e) { /* ignore */ }
+    setTimeout(() => {
+      try {
+        app.relaunch();
+        app.exit(0);
+      } catch (e) { /* ignore */ }
+    }, 300);
+    return true;
+  });
+
 
 
   // 软件渲染（兼容模式）：启动参数需在 app ready 前设置，故提示重启
@@ -7280,6 +7981,16 @@ app.on('before-quit', () => {
       log('[capture] 启动战场的召唤导出子进程失败: ' + e.message, 'WARN');
     }
   }
+  // [目标测算抓包] goal：只采集数据（区服 / 账号 / 注册时间 / 战力 / 体力 / 封印之卷），不做预测
+  else if (CAPTURE_MODE === 'goal') {
+    try {
+      spawn(process.execPath, _spawnAppArgs.concat(['--export-goal', String(process.pid)]), { detached: true, stdio: 'ignore' }).unref();
+      log('[capture] 已启动目标测算导出子进程');
+    } catch (e) {
+      log('[capture] 启动目标测算导出子进程失败: ' + e.message, 'WARN');
+    }
+  }
   saveConfig();
+
   performExitCleanup();
 });
