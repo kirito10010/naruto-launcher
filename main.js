@@ -58,7 +58,7 @@ const blocklist = require('./src/core/blocklist');
 // 第二个实例也会执行 resolveStartup（复制/删目录），和正在用数据的第一个实例撞车。
 // 导出子进程（--export 等）不建窗口、要能独立运行，不能被锁拦掉。
 const IS_EXPORT_CHILD = ['--export', '--dump-capture', '--export-quiz', '--export-miao',
-  '--export-shop', '--export-goal', '--export-caiqi', '--export-battlefield']
+  '--export-shop', '--export-goal', '--export-caiqi', '--export-battlefield', '--export-carnival', '--export-carnival-lucky', '--export-muye-shopping']
   .some((a) => process.argv.includes(a));
 if (!IS_EXPORT_CHILD) {
   const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -234,6 +234,60 @@ if (process.argv.includes('--export-battlefield')) {
     .catch((e) => {
       try {
         fs.appendFileSync(path.join(app.getPath('userData'), 'battlefield-export-error.log'),
+          '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
+      } catch (_) {}
+    })
+    // 同 --export：避免 Electron 退出流程在 teardown 阶段崩溃
+    .finally(() => setTimeout(() => process.exit(0), 200));
+  return;
+}
+
+// [超级嘉年华抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+// 解析精选集市 / 超级专享两个商店的商品（价格 / 限购 / 数量）+ 从 CDP jsonl 取图标
+if (process.argv.includes('--export-carnival')) {
+  const _caIdx = process.argv.indexOf('--export-carnival');
+  const _caPid = parseInt(process.argv[_caIdx + 1], 10) || 0;
+  app.whenReady()
+    .then(() => require('./src/export/carnival-export').runCarnivalExport({ mainPid: _caPid }))
+    .catch((e) => {
+      try {
+        fs.appendFileSync(path.join(app.getPath('userData'), 'carnival-export-error.log'),
+          '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
+      } catch (_) {}
+    })
+    // 同 --export：避免 Electron 退出流程在 teardown 阶段崩溃
+    .finally(() => setTimeout(() => process.exit(0), 200));
+  return;
+}
+
+// [超级嘉年华·幸运抽奖抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+// 解析 1050359 棋盘奖励（11 条随机奖励 + 累计开抽奖励）+ 刷新周期 + 从 CDP jsonl 取图标
+if (process.argv.includes('--export-carnival-lucky')) {
+  const _clIdx = process.argv.indexOf('--export-carnival-lucky');
+  const _clPid = parseInt(process.argv[_clIdx + 1], 10) || 0;
+  app.whenReady()
+    .then(() => require('./src/export/carnival-lucky-export').runCarnivalLuckyExport({ mainPid: _clPid }))
+    .catch((e) => {
+      try {
+        fs.appendFileSync(path.join(app.getPath('userData'), 'carnival-lucky-export-error.log'),
+          '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
+      } catch (_) {}
+    })
+    // 同 --export：避免 Electron 退出流程在 teardown 阶段崩溃
+    .finally(() => setTimeout(() => process.exit(0), 200));
+  return;
+}
+
+// [木叶购物节抓包] 由主进程退出时 spawn 的子进程执行（见 before-quit），不建任何窗口
+// 解析 4 期商店商品 + 集字兑换 + 消费回馈 + 商品图 / 忍者技能图 / 头像
+if (process.argv.includes('--export-muye-shopping')) {
+  const _msIdx = process.argv.indexOf('--export-muye-shopping');
+  const _msPid = parseInt(process.argv[_msIdx + 1], 10) || 0;
+  app.whenReady()
+    .then(() => require('./src/export/muye-shopping-export').runMuyeShoppingExport({ mainPid: _msPid }))
+    .catch((e) => {
+      try {
+        fs.appendFileSync(path.join(app.getPath('userData'), 'muye-shopping-export-error.log'),
           '[' + new Date().toISOString() + '] ' + (e && e.stack || String(e)) + '\n');
       } catch (_) {}
     })
@@ -607,8 +661,11 @@ const EARLY_CONFIG = readConfigSync();
 //           / shop（商城特惠抓包 → 商品/限购/折扣价/时间范围 + 商品图片，导出 JSON）
 //           / caiqi（彩旗献礼纪念商店 → 商品/价格/限购/掉落/忍者技能 + 图片，导出 JSON）
 //           / battlefield（战场的召唤兑换商店 → 两阵营商品/价格/限购/掉落 + 图片，导出 JSON）
+//           / carnival（超级嘉年华 → 精选集市 / 超级专享商品/价格/限购/数量 + 图片，导出 JSON）
+//           / carnival-lucky（超级嘉年华 → 幸运抽奖棋盘奖励 + 刷新周期 + 图标，导出 JSON）
+//           / muye-shopping（木叶购物节 → 4 期商品 / 集字兑换 / 消费回馈 / 图片 / 忍者技能，导出 JSON）
 function normalizeCaptureMode(v) {
-  if (v === 'off' || v === 'stats' || v === 'full' || v === 'quiz' || v === 'miao' || v === 'shop' || v === 'caiqi' || v === 'battlefield' || v === 'goal') return v;
+  if (v === 'off' || v === 'stats' || v === 'full' || v === 'quiz' || v === 'miao' || v === 'shop' || v === 'caiqi' || v === 'battlefield' || v === 'carnival' || v === 'carnival-lucky' || v === 'muye-shopping' || v === 'goal') return v;
   return v === true ? 'stats' : 'off';   // 兼容老的 captureEnabled: true
 }
 
@@ -768,6 +825,9 @@ const CAPTURE_MODE =
   process.argv.includes('--capture-miao') ? 'miao' :
   process.argv.includes('--capture-caiqi') ? 'caiqi' :
   process.argv.includes('--capture-battlefield') ? 'battlefield' :
+  process.argv.includes('--capture-carnival') ? 'carnival' :
+  process.argv.includes('--capture-carnival-lucky') ? 'carnival-lucky' :
+  process.argv.includes('--capture-muye-shopping') ? 'muye-shopping' :
   process.argv.includes('--capture-goal') ? 'goal' :
   (process.argv.includes('--capture-traffic') || process.env.NARUTO_CAPTURE === '1') ? 'stats' :
   normalizeCaptureMode(
@@ -1390,36 +1450,42 @@ function migrateAccountsByZone() {
   }
 }
 
-// 清理历史串号凭证：uin 不一致、skey 属于别的 QQ 的，清空该条凭证，回退账号密码登录
+// 清理历史串号凭证：只有凭证里的 uin 明确属于别的 QQ 才清空；
+// 不能按 skey 重复就清空整个凭证（多账号可能共用同一个 skey，否则只留下最后一个账号）
 function sanitizeCredentials() {
   let changed = false;
-  const skeyOwner = new Map();
+  const skeyOwners = new Map();
   accounts.forEach((a) => {
     const c = a && a.credential;
-    if (c && c.skey) skeyOwner.set(String(c.skey), String(a.qq || '').replace(/\D/g, ''));
+    const accountQq = normalizeUinValue(a && a.qq);
+    const credUin = normalizeUinValue(c && c.uin);
+    if (!c || !c.skey || !credUin) return;
+    if (accountQq && credUin !== accountQq) return;
+    const key = String(c.skey);
+    if (!skeyOwners.has(key)) skeyOwners.set(key, new Set());
+    skeyOwners.get(key).add(String(credUin));
   });
   accounts.forEach((a) => {
     const c = a && a.credential;
     if (!c || !c.login_url) return;
-    const expected = normalizeUinValue(c.uin) || normalizeUinValue(a.qq);
-    if (c.skey && skeyOwner.has(String(c.skey))) {
-      const owner = skeyOwner.get(String(c.skey));
-      if (owner && expected && owner !== String(expected)) {
-        log('[credential] 清理串号凭证: ' + a.qq + ' 区服=' + (c.zone_id || '-'), 'WARN');
-        a.credential = {
-          zone_id: c.zone_id || '',
-          zone_name: c.zone_name || '',
-          login_url: '',
-          skey: '',
-          cookies: [],
-          expires_at: '',
-          captured_at: ''
-        };
-        a.lastZoneId = String(c.zone_id || 'default');
-        changed = true;
-        return;
-      }
+    const accountQq = normalizeUinValue(a.qq);
+    const credUin = normalizeUinValue(c.uin);
+    if (accountQq && credUin && credUin !== accountQq) {
+      log('[credential] 清理串号凭证: ' + a.qq + ' 区服=' + (c.zone_id || '-') + '（凭证 uin=' + credUin + '）', 'WARN');
+      a.credential = {
+        zone_id: c.zone_id || '',
+        zone_name: c.zone_name || '',
+        login_url: '',
+        skey: '',
+        cookies: [],
+        expires_at: '',
+        captured_at: ''
+      };
+      a.lastZoneId = String(c.zone_id || 'default');
+      changed = true;
+      return;
     }
+    const expected = credUin || accountQq;
     const list = Array.isArray(c.cookies) ? c.cookies : [];
     const kept = list.filter((k) => {
       if (!k || !k.name || !k.value) return false;
@@ -1427,9 +1493,9 @@ function sanitizeCredentials() {
         const v = normalizeUinValue(k.value);
         if (v && expected && v !== expected) return false;
       }
-      if ((k.name === 'skey' || k.name === 'p_skey') && skeyOwner.has(String(k.value))) {
-        const owner = skeyOwner.get(String(k.value));
-        if (owner && expected && owner !== String(expected) && k.value !== c.skey) return false;
+      if ((k.name === 'skey' || k.name === 'p_skey') && k.value !== c.skey) {
+        const owners = skeyOwners.get(String(k.value));
+        if (owners && expected && !owners.has(String(expected))) return false;
       }
       return true;
     });
@@ -2982,7 +3048,7 @@ function cleanupAuxLogs() {
     'quality.log', 'goal-export.log', 'goal-export-error.log',
     'export-error.log', 'capture-dump-error.log', 'quiz-export-error.log',
     'miao-export-error.log', 'shop-export-error.log', 'caiqi-export-error.log',
-    'battlefield-export-error.log'
+    'battlefield-export-error.log', 'carnival-export-error.log', 'carnival-lucky-export-error.log', 'muye-shopping-export-error.log'
   ];
   let trimmed = 0;
   for (const name of names) {
@@ -3508,6 +3574,7 @@ app.commandLine.appendSwitch('disk-cache-size', '1073741824');
 
 // 流量抓包：net-log 记录网络栈全量事件（含 socket 层）
 // 两种抓包模式（stats / full）都需要它，所以这里是共用部分
+let CAPTURE_FILE_STAMP = '';
 if (CAPTURE_MODE !== 'off') {
   const capDir = path.join(app.getPath('userData'), 'captures');
   try {
@@ -3516,6 +3583,7 @@ if (CAPTURE_MODE !== 'off') {
     // 忽略
   }
   const capStamp = new Date().toISOString().replace(/[:.]/g, '-');
+  CAPTURE_FILE_STAMP = capStamp;
   app.commandLine.appendSwitch('log-net-log', path.join(capDir, `netlog-${capStamp}.json`));
   // IncludeSocketBytes 才能记录 socket 上实际收发的原始字节（原始 TCP 协议必需）
   app.commandLine.appendSwitch('net-log-capture-mode', 'IncludeSocketBytes');
@@ -3903,16 +3971,16 @@ function createLauncherWindow() {
   body.sheet-open .sheet-top-catch { display:block; }
   body.sheet-open .tb-actions { position:relative; z-index:46; }
   .help-card {
-    position:fixed; z-index:60; left:50%; top:50%;
-    width:min(320px, 88vw); max-height:70vh;
+    position:fixed; z-index:60; inset:0; margin:auto;
+    width:min(320px, 88vw); height:max-content; max-height:70vh;
     display:flex; flex-direction:column; padding:14px 16px 16px;
     background:var(--menuBg);
     border:1px solid var(--border); border-radius:16px;
     box-shadow:0 12px 36px rgba(0,0,0,.28);
-    transform:translate(-50%,-46%) scale(.96); opacity:0; pointer-events:none;
-    transition:transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s;
+    opacity:0; pointer-events:none;
+    transition:opacity .18s;
   }
-  .help-card.open { transform:translate(-50%,-50%) scale(1); opacity:1; pointer-events:auto; }
+  .help-card.open { opacity:1; pointer-events:auto; }
   .help-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
   .help-head span { font-size:13.5px; font-weight:700; }
   .help-body { overflow-y:auto; padding-right:4px; scrollbar-width:none; color:var(--text); }
@@ -3934,6 +4002,36 @@ function createLauncherWindow() {
   .notice-title { font-size:13px; font-weight:700; color:var(--text); }
   .notice-time { font-size:11px; color:var(--sub); margin-top:3px; }
   .notice-content { margin-top:7px; font-size:12.5px; line-height:1.7; color:var(--text); white-space:pre-wrap; word-break:break-word; }
+
+  /* 账号禁用 / 解禁申请弹窗 */
+  .ban-card { width:min(350px, 92vw); max-height:82vh; overflow-y:auto; }
+  .ban-tabs { display:flex; gap:8px; margin-bottom:10px; }
+  .ban-tab {
+    flex:1; padding:8px 6px; border:1px solid var(--border); border-radius:10px;
+    background:var(--panel); color:var(--sub); font-size:12px; font-weight:600;
+    cursor:pointer; transition:background .16s, color .16s, border-color .16s;
+  }
+  .ban-tab.active { background:var(--accent); color:#fff; border-color:transparent; }
+  .ban-hint { font-size:11.5px; color:var(--sub); line-height:1.65; margin-bottom:4px; }
+  .ban-field { margin-top:9px; }
+  .ban-field label { display:block; font-size:11.5px; color:var(--sub); margin-bottom:4px; }
+  .ban-input {
+    width:100%; border:1px solid var(--border); border-radius:9px;
+    background:var(--panel); color:var(--text); padding:8px 10px;
+    font-size:12.5px; outline:none; font-family:inherit;
+  }
+  .ban-input:focus { border-color:var(--accent); }
+  .ban-contact-row { display:flex; gap:6px; }
+  .ban-contact-row .ban-contact-type { width:92px; flex:0 0 92px; }
+  .ban-submit {
+    width:100%; margin-top:13px; padding:10px; border:none; border-radius:10px;
+    background:var(--accent); color:#fff; font-size:12.5px; font-weight:600;
+    cursor:pointer; font-family:inherit;
+  }
+  .ban-submit:disabled { opacity:.55; cursor:default; }
+  .ban-msg { min-height:20px; margin-top:8px; font-size:12px; line-height:1.6; color:var(--sub); word-break:break-word; }
+  .ban-msg.ok { color:#0f766e; }
+  .ban-msg.err { color:#b91c1c; }
 
   /* ================= Liquid Glass 视觉（简洁 / 通透 / 柔和） ================= */
   html, body {
@@ -4061,8 +4159,7 @@ function createLauncherWindow() {
   .sc-key.editable { background:var(--glass); border-color:var(--glassBorder); }
   .sc-key.editable:hover { background:var(--glassStrong); border-color:var(--glassBorder); }
   .help-card {
-    border-radius:24px; background:var(--sheet);
-    -webkit-backdrop-filter:blur(28px) saturate(180%); backdrop-filter:blur(28px) saturate(180%);
+    border-radius:24px; background:var(--menuBg);
     border:1px solid var(--glassBorder);
     box-shadow:0 24px 70px var(--sheetShadow);
   }
@@ -4106,7 +4203,7 @@ function createLauncherWindow() {
     <div class="quick">
       <button class="pill" id="btnJoinGroup" onclick="joinQQGroup()">&#128172; 加入QQ群</button>
       <button class="pill" onclick="openSite()">&#127760; 官方网站</button>
-      <button class="pill" onclick="openBanPanel()">&#128737; 禁用后台</button>
+      <button class="pill" onclick="openBanPanel()">&#128737; 禁用 / 解禁</button>
       <button class="pill" id="btnAnnouncement" onclick="openAnnouncements()">&#128227; 公告<span class="pill-badge" id="noticeBadge"></span></button>
 
     </div>
@@ -4223,6 +4320,9 @@ function createLauncherWindow() {
             <option value="shop">活动收集（商城特惠）</option>
             <option value="caiqi">活动收集（彩旗献礼）</option>
             <option value="battlefield">活动收集（战场的召唤）</option>
+            <option value="carnival">活动收集（超级嘉年华）</option>
+            <option value="carnival-lucky">活动收集（超级嘉年华·幸运抽奖）</option>
+            <option value="muye-shopping">活动收集（木叶购物节）</option>
             <option value="goal">资源采集（战力、体力、封印之卷）</option>
             <option value="full">游戏全量捕获（开发分析）</option>
 
@@ -4303,6 +4403,39 @@ function createLauncherWindow() {
     <div class="help-body" id="noticeBody"></div>
   </section>
 
+  <div class="help-mask" id="banMask"></div>
+  <section class="help-card ban-card" id="banCard">
+    <div class="help-head">
+      <span>账号禁用申请</span>
+      <button class="sheet-close" id="btnBanClose">&#10005;</button>
+    </div>
+    <div class="ban-tabs">
+      <button class="ban-tab active" id="banTabBan" type="button">申请禁用</button>
+      <button class="ban-tab" id="banTabUnban" type="button">申请解禁</button>
+    </div>
+    <div class="ban-hint" id="banHint">填写要禁用的 QQ、原因和本人联系方式（QQ / 电话二选一）。提交后会发送邮件给管理员审批。</div>
+    <div class="ban-field">
+      <label>QQ 账号</label>
+      <input class="ban-input" id="banTarget" inputmode="numeric" placeholder="要禁用 / 解禁的 QQ 号" autocomplete="off">
+    </div>
+    <div class="ban-field">
+      <label id="banReasonLabel">禁用原因</label>
+      <input class="ban-input" id="banReason" maxlength="200" placeholder="请填写禁用原因" autocomplete="off">
+    </div>
+    <div class="ban-field">
+      <label>本人联系方式（QQ 和电话二选一）</label>
+      <div class="ban-contact-row">
+        <select class="ban-input ban-contact-type" id="banContactType">
+          <option value="qq">联系QQ</option>
+          <option value="phone">联系电话</option>
+        </select>
+        <input class="ban-input" id="banContactValue" placeholder="请输入联系QQ" autocomplete="off">
+      </div>
+    </div>
+    <button class="ban-submit" id="banSubmit" type="button">提交禁用申请</button>
+    <div class="ban-msg" id="banMsg"></div>
+  </section>
+
   <script>
     const { ipcRenderer, shell } = require('electron');
 
@@ -4360,11 +4493,7 @@ function createLauncherWindow() {
       });
     }
     function openSite() { shell.openExternal('http://49.235.142.253/'); }
-    function openBanPanel() {
-      ipcRenderer.invoke('open-ban-panel').catch(function () {
-        shell.openExternal('http://49.235.142.253:10001/ban');
-      });
-    }
+    function openBanPanel() { openBanModal(); }
     function changeFlash(choice) { ipcRenderer.send('set-flash-choice', choice); }
     function changeCaptureMode(mode) { ipcRenderer.send('set-capture-mode', mode); }
     function toggleForceGpu(on) { ipcRenderer.send('set-force-gpu', on); }
@@ -4956,11 +5085,14 @@ function createLauncherWindow() {
     // ---------- 自绘下拉框（避开系统白底下白字，统一主题样式） ----------
     var openSelectWrap = null;
     var openSelectMenu = null;
+    var openSelectBtn = null;
+    var selectOpenedAt = 0;
     function closeSelectMenus() {
       if (openSelectMenu) openSelectMenu.classList.remove('open');
       if (openSelectWrap) openSelectWrap.classList.remove('open');
       openSelectWrap = null;
       openSelectMenu = null;
+      openSelectBtn = null;
     }
     function placeSelectMenu(btn, menu) {
       var r = btn.getBoundingClientRect();
@@ -5035,16 +5167,23 @@ function createLauncherWindow() {
         }
         refreshLabel();
       }
+      btn.addEventListener('mousedown', function (ev) {
+        // 不抢焦点，避免触发 .sheet-body 滚动/平滑滚动惯性把刚展开的下拉又关掉
+        ev.preventDefault();
+      });
       btn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         var willOpen = openSelectWrap !== wrap;
         closeSelectMenus();
         if (willOpen) {
+          if (typeof stopSheetScroll === 'function') stopSheetScroll();
           rebuild();
           wrap.classList.add('open');
           placeSelectMenu(btn, menu);
           openSelectWrap = wrap;
           openSelectMenu = menu;
+          openSelectBtn = btn;
+          selectOpenedAt = Date.now();
         }
       });
       refreshLabel();
@@ -5058,8 +5197,11 @@ function createLauncherWindow() {
     });
     window.addEventListener('resize', closeSelectMenus);
     window.addEventListener('scroll', function (e) {
+      if (!openSelectWrap) return;
       if (openSelectMenu && openSelectMenu.contains(e.target)) return;
-      closeSelectMenus();
+      // 刚展开的一瞬间忽略滚动（平滑滚动的尾帧 / 布局微调）；之后滚动时让菜单跟着按钮走，而不是直接关掉
+      if (Date.now() - selectOpenedAt < 250) return;
+      if (openSelectBtn && openSelectMenu) placeSelectMenu(openSelectBtn, openSelectMenu);
     }, true);
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && openSelectWrap) {
@@ -5118,6 +5260,19 @@ function createLauncherWindow() {
           '<p>重启后进入游戏，打开「战场的召唤 → 兑换商店」，浏览两边的「波风之力 / 宇智波之力」商品，然后关闭游戏窗口、走托盘「退出」。</p>' +
           '<p>导出到桌面「火影战场的召唤 / 战场的召唤_时间」，含：战场的召唤.json（活动结束时间、两阵营商品、价格 / 限购 / 兑换内容 / 说明 / 掉落）、战场的召唤.txt（按阵营分组）、images 文件夹（兑换物品图标）。</p>' +
           '<p>价格单位是活动贡献材料「波风之力 / 宇智波之力」，不是元宝或点券；材料本身没有物品名与独立图标。</p>' +
+          '<span class="h">活动收集（超级嘉年华）</span>' +
+          '<p>重启后进入游戏，打开「超级嘉年华」，分别切到「精选集市」和「超级专享」，<b>把两个页签的商品卡片都滚一遍</b>（滚到哪张，游戏才会去下载哪张的图标），然后关闭游戏窗口、走托盘「退出」。</p>' +
+          '<p>导出到桌面「火影超级嘉年华 / 超级嘉年华_时间」，含：超级嘉年华.json（活动时间、精选集市 / 超级专享两个商店的商品、数量 / 价格 / 限购 / 已购 / 剩余 / 限时）、超级嘉年华.txt（同内容的可读表格）、images 文件夹（商品图标）。</p>' +
+          '<p>商品价格同时支持「金币 或 点券」等额支付；价格与限购已按协议 ÷2，名称已逐条核对。</p>' +
+          '<span class="h">活动收集（超级嘉年华·幸运抽奖）</span>' +
+          '<p>重启后进入游戏，打开「超级嘉年华 → 幸运抽奖」，等棋盘加载完成即可；若倒计时重置后想抓新一轮，重新进入一次幸运抽奖页签（或重开活动面板）让游戏重新请求 1050359，然后关闭游戏窗口、走托盘「退出」。</p>' +
+          '<p>导出到桌面「火影幸运抽奖 / 幸运抽奖_时间」，含：幸运抽奖.json（活动时间、刷新周期、棋盘奖励及每格档位/权重/概率、本盘总权重、5折券概率、累计开抽奖励）、幸运抽奖.txt（同内容的可读表格）、images 文件夹（奖励图标）。</p>' +
+          '<p>棋盘共 16 格；协议返回 11 条随机奖励，其余 5 格为固定奖金池百分比点券（1%、5%、10%、15%、30%，响应未单独列出，JSON 中已按游戏内浮窗补充）；刷新周期为 1200 秒（20 分钟）。</p>' +
+          '<p>概率按官方公示计算：每格概率 = 权重 ÷ 本盘 16 格权重合计，5折券概率同样按本盘计算；实测每盘总权重会随棋盘变化（不固定为 100），公示未收录且未预记录的奖励不会猜测，档位/权重/概率留空（null）。</p>' +
+          '<span class="h">活动收集（木叶购物节）</span>' +
+          '<p>重启后进入游戏，打开「木叶购物节」，把 4 个分期页签的商品卡片都浏览/悬停一遍（忍者碎片会请求头像与技能图标），需要消费回馈数据时再打开对应页签，然后关闭游戏窗口、走托盘「退出」。</p>' +
+          '<p>导出到桌面「火影木叶购物节 / 木叶购物节_时间」，含：木叶购物节.json（4 期商品分组、集字兑换、消费回馈、每件商品的价格 / 限购 / 说明 / 掉落 / 忍者技能）、木叶购物节.txt、images 文件夹（商品图标、忍者技能图、忍者头像、货币图与奖励图标）。</p>' +
+          '<p>商品图标会先用抓包响应，缺失时从本地资源缓存和官方资源目录补全；忍者技能图同样支持旧资源版本兜底。</p>' +
           '<span class="h">资源采集（战力、体力、封印之卷）</span>' +
           '<p>重启后正常进游戏（建议再打开一次背包，确保抓到物品数量），然后关闭游戏窗口、走托盘「退出」。</p>' +
           '<p>只采集数据、不做任何推算。导出到桌面「火影目标测算 / 目标测算_时间 / 目标测算.json」，含：抓取时间、区服、账号、角色名、等级、注册时间、战力、战力排名、体力药水（恢复 50 点 / 恢复 10 点）与合计点数、封印之卷。</p>' +
@@ -5392,6 +5547,95 @@ function createLauncherWindow() {
 
     document.getElementById('btnNoticeClose').onclick = closeNotice;
     noticeMask.onclick = closeNotice;
+
+    // 账号禁用 / 解禁申请弹窗
+    const banMask = document.getElementById('banMask');
+    const banCard = document.getElementById('banCard');
+    let banMode = 'ban';
+    function setBanMsg(text, ok) {
+      const el = document.getElementById('banMsg');
+      if (!el) return;
+      el.textContent = text || '';
+      el.className = 'ban-msg' + (text ? (ok === true ? ' ok' : (ok === false ? ' err' : '')) : '');
+    }
+    function updateBanContactPlaceholder() {
+      const type = document.getElementById('banContactType').value === 'phone' ? 'phone' : 'qq';
+      const input = document.getElementById('banContactValue');
+      input.placeholder = type === 'phone' ? '请输入联系电话' : '请输入联系QQ';
+      input.inputMode = type === 'phone' ? 'tel' : 'numeric';
+    }
+    function setBanMode(mode) {
+      banMode = mode === 'unban' ? 'unban' : 'ban';
+      document.getElementById('banTabBan').classList.toggle('active', banMode === 'ban');
+      document.getElementById('banTabUnban').classList.toggle('active', banMode === 'unban');
+      document.getElementById('banHint').textContent = banMode === 'unban'
+        ? '解禁申请的联系方式必须与申请禁用时填写的一致，否则无法提交；提交后会发送邮件给管理员审批。'
+        : '填写要禁用的 QQ、原因和本人联系方式（QQ / 电话二选一）。提交后会发送邮件给管理员审批。';
+      document.getElementById('banReasonLabel').textContent = banMode === 'unban' ? '解禁原因（可选）' : '禁用原因';
+      document.getElementById('banReason').placeholder = banMode === 'unban' ? '可选，例如：已核实无违规' : '请填写禁用原因';
+      document.getElementById('banSubmit').textContent = banMode === 'unban' ? '提交解禁申请' : '提交禁用申请';
+      setBanMsg('');
+    }
+    function openBanModal() {
+      document.getElementById('banTarget').value = '';
+      document.getElementById('banReason').value = '';
+      document.getElementById('banContactValue').value = '';
+      document.getElementById('banContactType').value = 'qq';
+      updateBanContactPlaceholder();
+      setBanMode('ban');
+      banMask.classList.add('open');
+      banCard.classList.add('open');
+      setTimeout(function () { try { document.getElementById('banTarget').focus(); } catch (e) {} }, 80);
+    }
+    function closeBanModal() {
+      banMask.classList.remove('open');
+      banCard.classList.remove('open');
+    }
+    document.getElementById('btnBanClose').onclick = closeBanModal;
+    banMask.onclick = closeBanModal;
+    document.getElementById('banTabBan').onclick = function () { setBanMode('ban'); };
+    document.getElementById('banTabUnban').onclick = function () { setBanMode('unban'); };
+    document.getElementById('banContactType').onchange = updateBanContactPlaceholder;
+    document.getElementById('banSubmit').onclick = function () {
+      const btn = document.getElementById('banSubmit');
+      if (btn.disabled) return;
+      const rawUin = document.getElementById('banTarget').value.trim();
+      const uin = rawUin.replace(/^o0*/i, '').replace(/\D/g, '');
+      if (!uin) { setBanMsg('请输入有效 QQ 号', false); return; }
+      const reason = document.getElementById('banReason').value.trim();
+      if (banMode === 'ban' && !reason) { setBanMsg('请填写禁用原因', false); return; }
+      const contactType = document.getElementById('banContactType').value === 'phone' ? 'phone' : 'qq';
+      const rawContact = document.getElementById('banContactValue').value.trim();
+      const contactValue = contactType === 'phone'
+        ? rawContact.replace(/\D/g, '')
+        : rawContact.replace(/^o0*/i, '').replace(/\D/g, '');
+      if (!contactValue || (contactType === 'phone' ? contactValue.length < 6 : contactValue.length < 5)) {
+        setBanMsg(contactType === 'phone' ? '请输入有效联系电话' : '请输入有效联系QQ', false);
+        return;
+      }
+      btn.disabled = true;
+      setBanMsg('提交中，请稍候…');
+      ipcRenderer.invoke('submit-ban-request', {
+        type: banMode,
+        uin: uin,
+        reason: reason,
+        contactType: contactType,
+        contactValue: contactValue
+      }).then(function (r) {
+        if (!r || !r.ok) throw new Error((r && r.error) || '提交失败');
+        setBanMsg('申请已提交，等待管理员邮箱审批。', true);
+        document.getElementById('banTarget').value = '';
+        document.getElementById('banReason').value = '';
+        document.getElementById('banContactValue').value = '';
+      }).catch(function (err) {
+        setBanMsg((err && err.message) || '提交失败', false);
+      }).then(function () {
+        btn.disabled = false;
+      });
+    };
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeBanModal();
+    });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeNotice();
     });
@@ -6985,8 +7229,8 @@ app.whenReady().then(async () => {
   // 初始化流量抓包层（关闭时零副作用）
   // [全量抓包] CDP 抓包（http-*.jsonl）只有全量模式和喵问答模式需要（喵问答要靠它拿配图）；
   // 组织统计 / 忍者检测走 net-log，不需要它
-  const needCdp = CAPTURE_MODE === 'full' || CAPTURE_MODE === 'miao' || CAPTURE_MODE === 'shop' || CAPTURE_MODE === 'caiqi' || CAPTURE_MODE === 'battlefield';
-  capture.initCapture({ enabled: needCdp });
+  const needCdp = CAPTURE_MODE === 'full' || CAPTURE_MODE === 'miao' || CAPTURE_MODE === 'shop' || CAPTURE_MODE === 'caiqi' || CAPTURE_MODE === 'battlefield' || CAPTURE_MODE === 'carnival' || CAPTURE_MODE === 'carnival-lucky' || CAPTURE_MODE === 'muye-shopping';
+  capture.initCapture({ enabled: needCdp, stamp: CAPTURE_FILE_STAMP });
   if (CAPTURE_MODE === 'full') {
     log('[capture] 全量抓包已开启，输出目录: ' + capture.getCaptureDir());
   } else if (CAPTURE_MODE === 'miao') {
@@ -6997,6 +7241,12 @@ app.whenReady().then(async () => {
     log('[capture] 彩旗献礼抓包已开启（net-log + CDP）');
   } else if (CAPTURE_MODE === 'battlefield') {
     log('[capture] 战场的召唤抓包已开启（net-log + CDP）');
+  } else if (CAPTURE_MODE === 'carnival') {
+    log('[capture] 超级嘉年华抓包已开启（net-log + CDP）');
+  } else if (CAPTURE_MODE === 'carnival-lucky') {
+    log('[capture] 超级嘉年华·幸运抽奖抓包已开启（net-log + CDP）');
+  } else if (CAPTURE_MODE === 'muye-shopping') {
+    log('[capture] 木叶购物节抓包已开启（net-log + CDP）');
   } else if (CAPTURE_MODE === 'goal') {
     log('[capture] 目标测算抓包已开启（net-log）');
   }
@@ -7063,13 +7313,14 @@ app.whenReady().then(async () => {
     return { ok: true, seenAt: Number(config.announcementsSeenAt) || 0 };
   });
 
+  ipcMain.handle('submit-ban-request', async (event, payload) => {
+    const data = await online.postJson('/api/ban/request', payload || {}, 30000);
+    if (!data) return { ok: false, error: '无法连接服务器，请稍后再试' };
+    return data;
+  });
+
   ipcMain.handle('open-ban-panel', () => {
-    try {
-      shell.openExternal(online.getServerUrl().replace(/\/+$/, '') + '/ban');
-      return true;
-    } catch (e) {
-      return false;
-    }
+    return false;
   });
 
   // 启动时延迟执行自动清理，避免同步 IO 阻塞主进程
@@ -7279,6 +7530,9 @@ app.whenReady().then(async () => {
       shop: '活动收集（商城特惠）',
       caiqi: '活动收集（彩旗献礼）',
       battlefield: '活动收集（战场的召唤）',
+      carnival: '活动收集（超级嘉年华）',
+      'carnival-lucky': '活动收集（超级嘉年华·幸运抽奖）',
+      'muye-shopping': '活动收集（木叶购物节）',
       goal: '资源采集（战力、体力、封印之卷）'
     })[mode] || '关闭';
 
@@ -7979,6 +8233,33 @@ app.on('before-quit', () => {
       log('[capture] 已启动战场的召唤导出子进程');
     } catch (e) {
       log('[capture] 启动战场的召唤导出子进程失败: ' + e.message, 'WARN');
+    }
+  }
+  // [超级嘉年华抓包] carnival：解析精选集市/超级专享商品 + 图片，导出 JSON
+  else if (CAPTURE_MODE === 'carnival') {
+    try {
+      spawn(process.execPath, _spawnAppArgs.concat(['--export-carnival', String(process.pid)]), { detached: true, stdio: 'ignore' }).unref();
+      log('[capture] 已启动超级嘉年华导出子进程');
+    } catch (e) {
+      log('[capture] 启动超级嘉年华导出子进程失败: ' + e.message, 'WARN');
+    }
+  }
+  // [超级嘉年华·幸运抽奖抓包] carnival-lucky：解析棋盘奖励 + 刷新周期 + 图片，导出 JSON
+  else if (CAPTURE_MODE === 'carnival-lucky') {
+    try {
+      spawn(process.execPath, _spawnAppArgs.concat(['--export-carnival-lucky', String(process.pid)]), { detached: true, stdio: 'ignore' }).unref();
+      log('[capture] 已启动超级嘉年华·幸运抽奖导出子进程');
+    } catch (e) {
+      log('[capture] 启动超级嘉年华·幸运抽奖导出子进程失败: ' + e.message, 'WARN');
+    }
+  }
+  // [木叶购物节抓包] muye-shopping：解析 4 期商品 + 集字兑换 + 消费回馈 + 图片 / 忍者技能，导出 JSON
+  else if (CAPTURE_MODE === 'muye-shopping') {
+    try {
+      spawn(process.execPath, _spawnAppArgs.concat(['--export-muye-shopping', String(process.pid)]), { detached: true, stdio: 'ignore' }).unref();
+      log('[capture] 已启动木叶购物节导出子进程');
+    } catch (e) {
+      log('[capture] 启动木叶购物节导出子进程失败: ' + e.message, 'WARN');
     }
   }
   // [目标测算抓包] goal：只采集数据（区服 / 账号 / 注册时间 / 战力 / 体力 / 封印之卷），不做预测

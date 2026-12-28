@@ -83,6 +83,33 @@ write('aoyi/videos/a.mp4', 1024 * 1024, 1000);
     fs.existsSync(path.join(root, 'captures', 'netlog-d.json')) &&
     fs.existsSync(path.join(root, 'Partitions', 'qq-123456', 'Cookies')), 'bytes=' + r2.bytes);
 
+  // 抓包按会话成对保留：同一次会话的 netlog + http jsonl 必须一起保留
+  const rootPair = path.join(os.tmpdir(), 'hyol-trim-pair-' + process.pid);
+  try { if (fs.rmSync) fs.rmSync(rootPair, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  const wp = (rel, bytes, stamp) => {
+    const full = path.join(rootPair, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, Buffer.alloc(bytes, 0x63));
+    if (stamp) fs.utimesSync(full, new Date(stamp), new Date(stamp));
+  };
+  const oldT = Date.now() - 3 * 3600 * 1000;
+  const newT = Date.now() - 30 * 1000;
+  wp('captures/netlog-2026-12-18T03-00-00-000Z.json', 1024, oldT);
+  wp('captures/http-2026-12-18T03-00-01-000Z.jsonl', 1024, oldT + 1000);
+  wp('captures/netlog-2026-12-18T04-00-00-000Z.json', 1024, newT);
+  wp('captures/http-2026-12-18T04-00-01-000Z.jsonl', 1024, newT + 1000);
+  await maintenance.trim(rootPair, {
+    captureKeep: 1, captureDays: 3, captureMaxMB: 300,
+    resMaxMB: 2, cfgMaxMB: 2, partitionCache: false
+  });
+  const pairLeft = fs.readdirSync(path.join(rootPair, 'captures')).sort();
+  ok('抓包按会话成对保留 netlog 与 http jsonl',
+    pairLeft.length === 2 &&
+    pairLeft[0] === 'http-2026-12-18T04-00-01-000Z.jsonl' &&
+    pairLeft[1] === 'netlog-2026-12-18T04-00-00-000Z.json', pairLeft.join(','));
+  try { if (fs.rmSync) fs.rmSync(rootPair, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+
+
   // ---------- 关键：真实档位（标准 / 激进）绝不能碰登录凭证与游戏设置 ----------
   const root2 = path.join(os.tmpdir(), 'hyol-trim-safe-' + process.pid);
   try { if (fs.rmSync) fs.rmSync(root2, { recursive: true, force: true }); } catch (e) { /* ignore */ }

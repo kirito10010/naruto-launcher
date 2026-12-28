@@ -5,314 +5,536 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>火影OL 管理后台</title>
 <style>
-  * { margin:0; padding:0; box-sizing:border-box; }
-  html, body { height:100%; }
+  :root {
+    --bg: #edf5f6;
+    --surface: #ffffff;
+    --surface2: #f7fbfc;
+    --line: #e2edf1;
+    --line-strong: #d3e2e8;
+    --text: #17262e;
+    --sub: #71848f;
+    --muted: #9aabb4;
+    --accent: #0e9f94;
+    --accent2: #2bc7b8;
+    --accentSoft: #e7f8f6;
+    --accentLine: #b9ece5;
+    --danger: #d64b4b;
+    --dangerSoft: #fdeeee;
+    --dangerLine: #f6caca;
+    --warn: #b45309;
+    --warnSoft: #fff4dc;
+    --shadow: 0 10px 30px rgba(18, 46, 56, 0.07);
+    --shadow-sm: 0 3px 10px rgba(18, 46, 56, 0.05);
+    --radius: 16px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
-    font-family:'Microsoft YaHei', 'Segoe UI', sans-serif;
-    background:linear-gradient(160deg,#eef5fb 0%,#f6f9fc 100%);
-    color:#1e293b; font-size:13px;
-    -webkit-user-select:none;
-    user-select:none;
+    font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+    color: var(--text);
+    font-size: 13px;
+    background:
+      radial-gradient(900px 520px at 88% -10%, rgba(43, 199, 184, 0.14), transparent 60%),
+      radial-gradient(700px 480px at 0% 100%, rgba(14, 159, 148, 0.08), transparent 60%),
+      var(--bg);
+    -webkit-user-select: none;
+    user-select: none;
   }
-  button, input, select, textarea { font-family:inherit; font-size:13px; outline:none; }
-  .hidden { display:none !important; }
+  button, input, select, textarea { font-family: inherit; font-size: 13px; outline: none; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); }
+
+  /* ---------- 按钮 / 输入 ---------- */
   .btn {
-    border:1px solid #d7e3ef; background:#fff; color:#334155; cursor:pointer;
-    padding:7px 14px; border-radius:8px; transition:.15s; white-space:nowrap;
+    border: 1px solid var(--line-strong);
+    background: #fff;
+    color: #2d424d;
+    cursor: pointer;
+    padding: 8px 15px;
+    border-radius: 10px;
+    transition: background .16s, border-color .16s, color .16s, box-shadow .16s, transform .16s;
+    white-space: nowrap;
+    font-weight: 500;
   }
-  .btn:hover { background:#f1f7fd; border-color:#b9d4ea; }
-  .btn.primary { background:linear-gradient(135deg,#14b8a6,#2dd4bf); color:#fff; border-color:transparent; font-weight:600; }
-  .btn.primary:hover { filter:brightness(1.05); }
-  .btn.danger { color:#b91c1c; border-color:#fecaca; background:#fef2f2; }
-  .btn.danger:hover { background:#fee2e2; }
-  .btn:disabled { opacity:.5; cursor:not-allowed; }
-  input[type=text], input[type=password], input[type=number], input[type=datetime-local], select {
-    border:1px solid #dbe6f0; border-radius:7px; background:#fff; color:#1e293b;
-    padding:7px 9px; cursor:text;
+  .btn:hover { background: var(--surface2); border-color: #bdd3dc; }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #fff; border-color: transparent; font-weight: 600;
+    box-shadow: 0 5px 14px rgba(14, 159, 148, .22);
   }
-  textarea {
-    border:1px solid #dbe6f0; border-radius:7px; background:#fff; color:#1e293b;
-    padding:8px 10px; font-family:inherit; font-size:13px; resize:vertical;
+  .btn.primary:hover { filter: brightness(1.04); }
+  .btn.danger { color: var(--danger); border-color: var(--dangerLine); background: var(--dangerSoft); }
+  .btn.danger:hover { background: #fbe1e1; }
+  .btn.small { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+  .btn.mini { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
+  .btn.ghost { background: transparent; }
+
+  input[type=text], input[type=password], input[type=number], input[type=datetime-local], select, textarea {
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    padding: 8px 11px;
+    transition: border-color .16s, box-shadow .16s;
   }
-  select { cursor:pointer; }
-  .muted { color:#94a3b8; }
-  .err { color:#b91c1c; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:8px 10px; }
-  .ok { color:#0f766e; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:8px 10px; }
-
-  /* 登录 */
-  #authView { min-height:100%; display:flex; align-items:center; justify-content:center; padding:20px; }
-  .auth-card { width:360px; background:#fff; border:1px solid #e2ebf3; border-radius:14px; padding:26px 26px 20px; box-shadow:0 12px 36px rgba(30,42,55,.08); }
-  .auth-card h1 { font-size:18px; margin-bottom:6px; }
-  .auth-card p { font-size:12px; color:#7c8794; line-height:1.6; margin-bottom:16px; }
-  .field { margin-bottom:12px; }
-  .field label { display:block; font-size:12px; color:#64748b; margin-bottom:5px; }
-  .field input { width:100%; }
-  .auth-msg { margin-top:10px; font-size:12px; min-height:18px; }
-
-  /* 主界面 */
-  #appView { height:100%; display:flex; flex-direction:column; padding:14px 18px 12px; }
-  .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; gap:12px; }
-  .brand { display:flex; align-items:baseline; gap:10px; }
-  .brand b { font-size:17px; }
-  .brand span { font-size:12px; color:#94a3b8; }
-  .top-right { display:flex; align-items:center; gap:10px; font-size:12px; color:#64748b; }
-  .dot { width:8px; height:8px; border-radius:50%; background:#cbd5e1; display:inline-block; }
-  .dot.on { background:#14b8a6; box-shadow:0 0 0 3px rgba(20,184,166,.15); }
-  .dot.err { background:#ef4444; box-shadow:0 0 0 3px rgba(239,68,68,.15); }
-
-  .tabs { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
-  .tab {
-    border:1px solid #e2ebf3; background:#f8fbfe; color:#64748b;
-    padding:8px 16px; border-radius:9px; cursor:pointer; font-size:12.5px;
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(14, 159, 148, .12);
   }
-  .tab.active { background:linear-gradient(135deg,#14b8a6,#2dd4bf); color:#fff; border-color:transparent; font-weight:600; }
+  input::placeholder, textarea::placeholder { color: #a8b8c0; }
+  input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+  textarea { resize: vertical; line-height: 1.7; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 6px; }
+  .field input, .field select, .field textarea { width: 100%; }
+  .check { display: inline-flex; align-items: center; gap: 7px; color: #3c525d; font-size: 12.5px; cursor: pointer; }
+  .check input { width: auto; }
 
-  main { flex:1; min-height:0; overflow:auto; }
-  .panel { display:flex; flex-direction:column; gap:12px; }
-  .card { background:#fff; border:1px solid #e2ebf3; border-radius:12px; padding:14px 16px; box-shadow:0 3px 10px rgba(30,42,55,.04); }
-  .card h2 { font-size:13px; color:#475569; margin-bottom:10px; font-weight:600; }
-  .grid4 { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
-  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .metric { background:#fff; border:1px solid #e2ebf3; border-radius:12px; padding:12px 14px; }
-  .metric .k { font-size:12px; color:#7c8794; margin-bottom:6px; }
-  .metric .v { font-size:26px; line-height:1.1; color:#0f766e; font-weight:700; }
-  .metric .s { font-size:11.5px; color:#94a3b8; margin-top:4px; }
-
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid #eef3f8; font-size:12.5px; }
-  th { color:#94a3b8; font-weight:500; background:#fbfdff; }
-  tr:last-child td { border-bottom:none; }
-  td .tag { display:inline-block; padding:2px 8px; border-radius:9px; font-size:11px; }
-  .tag.on { background:#ecfdf5; color:#0f766e; }
-  .tag.off { background:#f1f5f9; color:#64748b; }
-  .row-actions { display:flex; gap:6px; }
-  .mini { padding:4px 9px; font-size:11.5px; border-radius:6px; }
-
-  .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .toolbar .grow { flex:1; }
-  .form-grid { display:grid; grid-template-columns:120px 1fr 160px 110px 110px; gap:8px; align-items:end; }
-  @media (max-width: 760px) {
-    .grid4 { grid-template-columns:1fr 1fr; }
-    .grid2 { grid-template-columns:1fr; }
-    .form-grid { grid-template-columns:1fr 1fr; }
+  /* ---------- 登录 ---------- */
+  #authView { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .auth-card {
+    width: 380px; max-width: 100%;
+    background: rgba(255, 255, 255, .94);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    padding: 30px 30px 26px;
+    box-shadow: 0 22px 60px rgba(18, 46, 56, .13);
   }
+  .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 13px;
+    background: linear-gradient(135deg, #0e9f94, #2bc7b8);
+    color: #fff; font-weight: 800; font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 18px rgba(14, 159, 148, .25);
+  }
+  .auth-brand b { display: block; font-size: 18px; }
+  .auth-brand span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .auth-card h1 { font-size: 18px; margin-bottom: 6px; }
+  .auth-card p { font-size: 12px; color: var(--sub); line-height: 1.65; margin-bottom: 18px; }
+  .auth-msg { margin-top: 11px; font-size: 12px; min-height: 18px; line-height: 1.6; }
+  .auth-msg.ok { color: #0f766e; }
+  .auth-msg.err { color: #b91c1c; }
 
-  .rules { display:flex; flex-direction:column; gap:8px; }
-  .rule { border:1px solid #e6eef6; border-radius:10px; background:#fbfdff; padding:9px 10px; }
-  .line { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-  .line + .line { margin-top:8px; padding-top:8px; border-top:1px dashed #eef3f8; }
-  .lbl { font-size:11px; color:#94a3b8; white-space:nowrap; }
-  .lbl + .lbl { margin-left:6px; }
-  select.t { width:56px; }
-  input.num { width:82px; }
-  .colon { color:#94a3b8; font-size:11px; }
-  .del { margin-left:auto; width:26px; height:26px; border:none; background:#fef2f2; color:#ef4444; border-radius:7px; cursor:pointer; flex:0 0 26px; }
-  .del:hover { background:#fee2e2; }
-  .empty { color:#94a3b8; font-size:12px; text-align:center; padding:26px 0; }
-  .hint { font-size:11.5px; color:#94a3b8; line-height:1.7; }
-  footer { text-align:center; font-size:11px; color:#94a3b8; padding-top:10px; }
+  /* ---------- 主框架 ---------- */
+  #appView { height: 100%; display: flex; min-height: 0; }
+  .sidebar {
+    width: 196px; flex: 0 0 196px;
+    background: rgba(255, 255, 255, .82);
+    border-right: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    padding: 18px 12px 14px;
+  }
+  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 18px; }
+  .side-brand .logo { width: 36px; height: 36px; border-radius: 11px; font-size: 16px; }
+  .side-brand b { display: block; font-size: 14px; line-height: 1.2; }
+  .side-brand span { display: block; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+  .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    border: none; background: transparent; color: #4d626d;
+    padding: 10px 12px; border-radius: 11px; cursor: pointer;
+    font-size: 13px; font-weight: 500; text-align: left;
+    transition: background .16s, color .16s;
+  }
+  .nav-item .ni {
+    width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 7px; font-size: 13px; color: var(--muted); background: transparent;
+  }
+  .nav-item:hover { background: var(--surface2); color: var(--text); }
+  .nav-item.active { background: var(--accentSoft); color: #08756d; font-weight: 700; }
+  .nav-item.active .ni { background: #fff; color: var(--accent); box-shadow: 0 2px 6px rgba(14,159,148,.12); }
+  .side-foot { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 9px; }
+  .server-pill {
+    display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--sub);
+    background: var(--surface2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 8px;
+  }
+  .server-pill .server-info { margin-left: auto; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; display: inline-block; flex: 0 0 8px; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 0 3px rgba(14,159,148,.15); }
+  .dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.15); }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 24px 10px; gap: 16px;
+  }
+  .topbar h1 { font-size: 19px; font-weight: 700; letter-spacing: .2px; }
+  .topbar p { margin-top: 4px; font-size: 12px; color: var(--sub); }
+  .live-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: rgba(255,255,255,.78); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 12px; font-size: 11.5px; color: var(--sub);
+  }
+  .content { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 24px 22px; scrollbar-width: thin; }
+  .content::-webkit-scrollbar { width: 8px; }
+  .content::-webkit-scrollbar-thumb { background: #d4e3e8; border-radius: 8px; }
+  .page { display: flex; flex-direction: column; gap: 14px; padding-bottom: 10px; }
+
+  /* ---------- 卡片 / 指标 ---------- */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    box-shadow: var(--shadow-sm);
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .card-head h2 { font-size: 14px; font-weight: 700; color: #24363f; }
+  .card-head p { font-size: 11.5px; color: var(--sub); margin-top: 3px; line-height: 1.5; }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .metric {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 15px 16px; box-shadow: var(--shadow-sm);
+    position: relative; overflow: hidden;
+  }
+  .metric::after {
+    content: ''; position: absolute; right: -22px; bottom: -28px;
+    width: 84px; height: 84px; border-radius: 50%; background: rgba(14,159,148,.06);
+  }
+  .m-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .m-k { font-size: 12px; color: var(--sub); }
+  .m-ico {
+    width: 26px; height: 26px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 700; background: var(--accentSoft); color: var(--accent);
+  }
+  .m-ico.mini { background: #eef4ff; color: #4c6fff; }
+  .m-ico.client { background: #fff3e6; color: #c26a00; }
+  .m-ico.ban { background: var(--dangerSoft); color: var(--danger); }
+  .m-v { font-size: 28px; line-height: 1.05; font-weight: 800; color: #12343a; letter-spacing: -.5px; }
+  .m-s { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  .m-s b { color: var(--sub); font-weight: 600; }
+
+  /* ---------- 表格 ---------- */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; min-width: 520px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #edf3f6; font-size: 12.5px; vertical-align: middle; }
+  th { color: var(--sub); font-weight: 600; background: var(--surface2); font-size: 11.5px; white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: #fbfeff; }
+  td .subline { color: var(--muted); font-size: 11.5px; margin-top: 3px; line-height: 1.5; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--muted); font-size: 12px; text-align: center; padding: 30px 0; }
+  .tag { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tag.on { background: #e4f7f4; color: #0c7a72; }
+  .tag.off { background: #eef2f5; color: #64748b; }
+  .tag.warn { background: var(--warnSoft); color: var(--warn); }
+  .tag.danger { background: var(--dangerSoft); color: var(--danger); }
+  .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* ---------- 工具条 / 表单 ---------- */
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .toolbar .grow { flex: 1; }
+  .search { width: 200px; }
+  .form-grid { display: grid; grid-template-columns: 1.1fr 1.7fr 1.1fr 0.9fr; gap: 10px; align-items: end; }
+  .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .form-grid .field, .form-grid-2 .field { margin-bottom: 0; }
+  .hint { font-size: 11.5px; color: var(--sub); line-height: 1.7; }
+
+  /* ---------- 封禁管理统一页 ---------- */
+  .ban-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .seg-tabs {
+    display: inline-flex; gap: 4px; padding: 4px;
+    background: #eaf3f5; border: 1px solid var(--line); border-radius: 12px;
+  }
+  .seg-tab {
+    border: none; background: transparent; color: #5b707b; cursor: pointer;
+    padding: 8px 14px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px; transition: background .16s, color .16s;
+  }
+  .seg-tab:hover { color: var(--text); }
+  .seg-tab.active { background: #fff; color: #0b7c74; box-shadow: 0 2px 8px rgba(18,46,56,.08); }
+  .seg-tab .cnt {
+    min-width: 18px; padding: 1px 5px; border-radius: 999px;
+    background: rgba(14,159,148,.10); color: var(--accent); font-size: 10.5px; text-align: center;
+  }
+  .seg-tab.active .cnt { background: var(--accentSoft); }
+  .subpage { display: flex; flex-direction: column; gap: 14px; }
+
+  /* ---------- 公告 / 设置 ---------- */
+  .ann-layout { display: grid; grid-template-columns: 360px 1fr; gap: 14px; align-items: start; }
+  .ann-layout .card { min-width: 0; }
+  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+  .settings-grid .wide { grid-column: 1 / -1; }
+  .info-box {
+    background: var(--surface2); border: 1px solid var(--line);
+    border-radius: 11px; padding: 11px 12px; font-size: 11.5px; color: var(--sub);
+    line-height: 1.85; word-break: break-all;
+  }
+  .info-box b { color: #3d525d; font-weight: 600; }
+  .quick-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .quick-card p { font-size: 11.5px; color: var(--sub); margin-top: 4px; }
+
+  @media (max-width: 820px) {
+    .sidebar { width: 164px; flex-basis: 164px; padding-left: 9px; padding-right: 9px; }
+    .metrics { grid-template-columns: 1fr 1fr; }
+    .form-grid { grid-template-columns: 1fr 1fr; }
+    .ann-layout, .settings-grid { grid-template-columns: 1fr; }
+    .content { padding-left: 16px; padding-right: 16px; }
+    .topbar { padding-left: 16px; padding-right: 16px; }
+  }
 </style>
 </head>
 <body>
 
 <div id="authView">
   <form class="auth-card" id="authForm">
+    <div class="auth-brand">
+      <div class="logo">火</div>
+      <div><b>火影OL 管理后台</b><span>HYOL Admin Console</span></div>
+    </div>
     <h1 id="authTitle">管理后台登录</h1>
     <p id="authDesc">请输入管理员密码。首次使用请先在本机初始化密码。</p>
     <div class="field">
-      <label>密码</label>
-      <input type="password" id="authPassword" autocomplete="current-password" placeholder="管理员密码">
+      <label>管理员密码</label>
+      <input type="password" id="authPassword" autocomplete="current-password" placeholder="请输入密码">
     </div>
     <div class="field hidden" id="authConfirmField">
       <label>确认密码</label>
       <input type="password" id="authPassword2" autocomplete="new-password" placeholder="再次输入密码">
     </div>
-    <button class="btn primary" id="authSubmit" type="submit" style="width:100%;">登录</button>
+    <button class="btn primary" id="authSubmit" type="submit" style="width:100%; padding:10px;">登录</button>
     <div class="auth-msg" id="authMsg"></div>
   </form>
 </div>
 
 <div id="appView" class="hidden">
-  <div class="topbar">
-    <div class="brand">
-      <b>火影OL 管理后台</b>
-      <span id="serverInfo">:10001</span>
+  <aside class="sidebar">
+    <div class="side-brand">
+      <div class="logo">火</div>
+      <div><b>火影OL</b><span>管理后台</span></div>
     </div>
-    <div class="top-right">
-      <span class="dot" id="serverDot"></span>
-      <span id="serverStatus">连接中…</span>
-      <button class="btn mini" id="btnLogout">退出登录</button>
+    <nav class="nav">
+      <button class="nav-item active" data-page="overview"><span class="ni">▦</span><span>概览</span></button>
+      <button class="nav-item" data-page="announcements"><span class="ni">◫</span><span>公告</span></button>
+      <button class="nav-item" data-page="ban"><span class="ni">⛨</span><span>封禁管理</span></button>
+      <button class="nav-item" data-page="settings"><span class="ni">⚙</span><span>设置</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="server-pill">
+        <span class="dot" id="serverDot"></span>
+        <span id="serverStatus">连接中…</span>
+        <span class="server-info" id="serverInfo">:10001</span>
+      </div>
+      <button class="btn ghost small" id="btnLogout">退出登录</button>
     </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">概览</h1>
+        <p id="pageDesc">实时在线与系统状态</p>
+      </div>
+      <div class="live-chip"><span class="dot on" id="liveDot"></span>实时监控</div>
+    </header>
+
+    <main class="content">
+      <section class="page" id="page-overview">
+        <div class="metrics">
+          <div class="metric">
+            <div class="m-top"><span class="m-k">火影忍者Online</span><span class="m-ico">火</span></div>
+            <div class="m-v" id="ovFire">0</div>
+            <div class="m-s">当前在线标签页</div>
+          </div>
+          <div class="metric">
+            <div class="m-top"><span class="m-k">4399 小游戏</span><span class="m-ico mini">游</span></div>
+            <div class="m-v" id="ovMini">0</div>
+            <div class="m-s">当前在线标签页</div>
+          </div>
+          <div class="metric">
+            <div class="m-top"><span class="m-k">在线客户端</span><span class="m-ico client">端</span></div>
+            <div class="m-v" id="ovClients">0</div>
+            <div class="m-s">10 分钟活跃 <b id="ovActive10m">0</b></div>
+          </div>
+          <div class="metric">
+            <div class="m-top"><span class="m-k">生效封禁</span><span class="m-ico ban">禁</span></div>
+            <div class="m-v" id="ovBlocked">0</div>
+            <div class="m-s">名单版本 <span id="ovBlockVersion">-</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>最近 10 分钟快照</h2><p>每 10 分钟记录一次在线趋势</p></div>
+            <button class="btn small" id="ovRefresh">刷新</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>时间</th><th>唯一客户端</th><th>火影在线</th><th>4399 在线</th></tr></thead>
+              <tbody id="ovRecent"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card quick-card">
+          <div>
+            <h2 style="font-size:14px;">公开数据面板</h2>
+            <p>对外展示实时在线人数与历史趋势</p>
+          </div>
+          <a class="btn" href="/" target="_blank" rel="noopener" id="dashboardLink">打开数据面板 ↗</a>
+        </div>
+      </section>
+
+      <section class="page hidden" id="page-announcements">
+        <div class="ann-layout">
+          <div class="card">
+            <div class="card-head"><div><h2 id="annFormTitle">新增公告</h2><p>发布后会显示在启动器首页</p></div></div>
+            <div class="field">
+              <label>标题</label>
+              <input type="text" id="annTitle" maxlength="100" placeholder="公告标题">
+            </div>
+            <div class="field">
+              <label>正文</label>
+              <textarea id="annContent" maxlength="20000" placeholder="公告内容，支持换行" style="min-height:160px;"></textarea>
+            </div>
+            <label class="check"><input type="checkbox" id="annEnabled" checked> 启用并发布</label>
+            <div class="toolbar" style="margin-top:13px;">
+              <button class="btn primary" id="annSave">保存公告</button>
+              <button class="btn hidden" id="annCancel">取消编辑</button>
+              <span class="auth-msg" id="annMsg"></span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><h2>公告列表</h2><p id="annCount">共 0 条</p></div>
+              <button class="btn small" id="annRefresh">刷新</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>标题</th><th>发布时间</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody id="annRows"><tr><td colspan="4" class="empty">暂无公告</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="page hidden" id="page-ban">
+        <div class="ban-bar">
+          <div class="seg-tabs" id="banTabs">
+            <button class="seg-tab active" data-bantab="list">封禁列表 <span class="cnt" id="blockCount">0</span></button>
+            <button class="seg-tab" data-bantab="requests">禁用申请 <span class="cnt" id="reqCount">0</span></button>
+            <button class="seg-tab" data-bantab="logs">操作记录 <span class="cnt" id="logCount">0</span></button>
+          </div>
+          <button class="btn small" id="banRefreshAll">刷新全部</button>
+        </div>
+
+        <div class="subpage" id="ban-list">
+          <div class="card">
+            <div class="card-head">
+              <div><h2 id="blockFormTitle">新增封禁</h2><p>命中后，使用本启动器的用户无法用该 QQ 登录；只影响本启动器，不改变腾讯账号状态。</p></div>
+            </div>
+            <div class="form-grid">
+              <div class="field"><label>QQ 号</label><input type="text" id="blockUin" placeholder="数字 QQ / UIN" inputmode="numeric"></div>
+              <div class="field"><label>原因</label><input type="text" id="blockReason" placeholder="可选，例如：违规使用" maxlength="200"></div>
+              <div class="field"><label>到期时间</label><input type="datetime-local" id="blockExpiry"></div>
+              <div class="field"><label>时长</label><label class="check" style="height:35px;"><input type="checkbox" id="blockPermanent" checked> 永久封禁</label></div>
+            </div>
+            <label class="check" style="margin-top:11px;"><input type="checkbox" id="blockPurge"> 同时删除该账号凭证（启动器下次启动时清理本机凭证）</label>
+            <div class="toolbar" style="margin-top:13px;">
+              <button class="btn primary" id="blockSave">保存封禁</button>
+              <button class="btn hidden" id="blockCancel">取消编辑</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>封禁列表</h2><p>当前所有封禁记录</p></div>
+              <div class="toolbar">
+                <input type="text" id="blockSearch" class="search" placeholder="搜索 QQ / 原因">
+                <button class="btn small" id="blockRefresh">刷新</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>QQ</th><th>原因</th><th>到期</th><th>状态</th><th>凭证</th><th>操作</th></tr></thead>
+                <tbody id="blockRows"><tr><td colspan="6" class="empty">暂无封禁</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="subpage hidden" id="ban-requests">
+          <div class="card">
+            <div class="card-head">
+              <div><h2>禁用 / 解禁申请</h2><p>启动器弹窗提交的申请；点击邮件里的审批链接可直接通过或拒绝</p></div>
+              <button class="btn small" id="reqRefresh">刷新</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>时间</th><th>类型</th><th>QQ</th><th>原因</th><th>联系方式</th><th>状态</th><th>审批时间</th></tr></thead>
+                <tbody id="reqRows"><tr><td colspan="7" class="empty">暂无申请</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="subpage hidden" id="ban-logs">
+          <div class="card">
+            <div class="card-head">
+              <div><h2>操作记录</h2><p>封禁、解禁与邮件审批日志</p></div>
+              <button class="btn small" id="logRefresh">刷新</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>时间</th><th>QQ</th><th>原因</th><th>时长</th><th>操作人</th><th>动作</th></tr></thead>
+                <tbody id="logRows"><tr><td colspan="6" class="empty">暂无记录</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="page hidden" id="page-settings">
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-head"><div><h2>修改管理员密码</h2><p>修改后需要重新登录</p></div></div>
+            <div class="form-grid-2">
+              <div class="field"><label>原密码</label><input type="password" id="pwdOld"></div>
+              <div class="field"><label>新密码</label><input type="password" id="pwdNew"></div>
+            </div>
+            <div class="field"><label>确认新密码</label><input type="password" id="pwdNew2"></div>
+            <div class="toolbar">
+              <button class="btn primary" id="pwdSave">修改密码</button>
+              <span class="auth-msg" id="pwdMsg"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div><h2>服务信息</h2><p>接口地址与运行信息</p></div></div>
+            <div class="info-box" id="settingsInfo"></div>
+            <div class="toolbar" style="margin-top:12px;">
+              <button class="btn danger" id="btnLogout2">退出登录</button>
+            </div>
+          </div>
+
+          <div class="card wide">
+            <div class="card-head">
+              <div><h2>邮件通知设置（SMTP）</h2><p>启动器提交禁用 / 解禁申请后发送邮件；邮件里的链接可直接审批。163 邮箱请填写 POP3/SMTP 授权码（不是登录密码）。</p></div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field"><label>SMTP 服务器</label><input type="text" id="mailHost" placeholder="smtp.163.com"></div>
+              <div class="field"><label>端口</label><input type="text" id="mailPort" inputmode="numeric" placeholder="465"></div>
+              <div class="field"><label>发件邮箱 / 账号</label><input type="text" id="mailUser" placeholder="a3025863517@163.com"></div>
+              <div class="field"><label>SMTP 授权码 / 密钥</label><input type="password" id="mailPass" placeholder="已配置则留空不修改"></div>
+              <div class="field"><label>收件邮箱</label><input type="text" id="mailTo" placeholder="a3025863517@163.com"></div>
+              <div class="field"><label>备用收件邮箱</label><input type="text" id="mailFallback" placeholder="3025863517@qq.com"></div>
+              <div class="field"><label>审批链接地址</label><input type="text" id="mailPublicUrl" placeholder="http://49.235.142.253:10001"></div>
+              <div class="field"><label>加密方式</label><select id="mailSecure"><option value="1">SSL/TLS（465，推荐）</option><option value="0">不加密</option></select></div>
+            </div>
+            <div class="toolbar" style="margin-top:12px;">
+              <button class="btn primary" id="mailSave">保存邮件设置</button>
+              <button class="btn" id="mailTest">保存并发送测试邮件</button>
+              <span class="auth-msg" id="mailMsg"></span>
+            </div>
+            <div class="hint" style="margin-top:9px;">发件账号和收件邮箱可以是同一个 163 邮箱；如果发送到收件邮箱失败，会自动尝试备用收件邮箱。</div>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
-
-  <div class="tabs">
-    <button class="tab active" data-tab="overview">概览</button>
-    <button class="tab" data-tab="announcements">公告</button>
-    <button class="tab" data-tab="blocklist">封禁管理</button>
-    <button class="tab" data-tab="banlogs">封禁记录</button>
-    <button class="tab" data-tab="subadmins">子管理员</button>
-    <button class="tab" data-tab="online">在线人数</button>
-    <button class="tab" data-tab="settings">设置</button>
-  </div>
-
-  <main>
-    <section class="panel" id="tab-overview">
-      <div class="grid4">
-        <div class="metric"><div class="k">火影 · 显示在线</div><div class="v" id="ovFireDisplay">0</div><div class="s">实际 <span id="ovFireActual">0</span> 人</div></div>
-        <div class="metric"><div class="k">4399 · 显示在线</div><div class="v" id="ovMiniDisplay">0</div><div class="s">实际 <span id="ovMiniActual">0</span> 人</div></div>
-        <div class="metric"><div class="k">在线客户端</div><div class="v" id="ovClients">0</div><div class="s">10 分钟活跃 <span id="ovActive10m">0</span></div></div>
-        <div class="metric"><div class="k">生效封禁</div><div class="v" id="ovBlocked">0</div><div class="s">列表版本 <span id="ovBlockVersion">-</span></div></div>
-      </div>
-      <div class="card">
-        <h2>最近 10 分钟快照</h2>
-        <table>
-          <thead><tr><th>时间</th><th>唯一客户端</th><th>火影（实际 / 显示）</th><th>4399（实际 / 显示）</th></tr></thead>
-          <tbody id="ovRecent"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody>
-        </table>
-      </div>
-      <div class="card">
-        <h2>数据面板</h2>
-        <div class="hint">公开数据面板：<a href="/" target="_blank" rel="noopener" id="dashboardLink">/</a></div>
-      </div>
-    </section>
-
-    <section class="panel hidden" id="tab-blocklist">
-      <div class="card">
-        <h2 id="blockFormTitle">新增封禁</h2>
-        <div class="form-grid">
-          <div class="field" style="margin:0;"><label>QQ 号</label><input type="text" id="blockUin" placeholder="数字 QQ / UIN" inputmode="numeric"></div>
-          <div class="field" style="margin:0;"><label>原因</label><input type="text" id="blockReason" placeholder="可选，例如：违规使用" maxlength="200"></div>
-          <div class="field" style="margin:0;"><label>到期时间</label><input type="datetime-local" id="blockExpiry"></div>
-          <div class="field" style="margin:0;"><label>永久</label><label style="display:flex;align-items:center;gap:6px;color:#334155;"><input type="checkbox" id="blockPermanent" checked style="width:auto;"> 不过期</label></div>
-          <div class="field" style="margin:0;display:flex;gap:8px;"><button class="btn primary" id="blockSave">保存</button><button class="btn hidden" id="blockCancel">取消编辑</button></div>
-        </div>
-        <label style="margin-top:10px;display:flex;align-items:center;gap:6px;color:#334155;font-size:12px;"><input type="checkbox" id="blockPurge" style="width:auto;"> 同时删除该账号凭证（启动器下次启动时清理本机凭证）</label>
-        <div class="hint" style="margin-top:8px;">命中后，使用本启动器的用户将无法用该 QQ 登录。只影响本启动器，不改变腾讯账号状态。</div>
-      </div>
-      <div class="card">
-        <div class="toolbar" style="margin-bottom:10px;">
-          <h2 style="margin:0;">封禁列表</h2>
-          <span class="muted" id="blockCount"></span>
-          <span class="grow"></span>
-          <input type="text" id="blockSearch" placeholder="搜索 QQ / 原因" style="width:220px;">
-          <button class="btn" id="blockRefresh">刷新</button>
-        </div>
-        <table>
-          <thead><tr><th>QQ</th><th>原因</th><th>到期</th><th>状态</th><th>凭证</th><th>操作</th></tr></thead>
-          <tbody id="blockRows"><tr><td colspan="6" class="empty">暂无封禁</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel hidden" id="tab-announcements">
-      <div class="card">
-        <h2 id="annFormTitle">新增公告</h2>
-        <div class="field" style="margin-bottom:10px;"><label>标题</label><input type="text" id="annTitle" maxlength="100" placeholder="公告标题" style="width:100%;"></div>
-        <div class="field" style="margin-bottom:10px;"><label>正文</label><textarea id="annContent" maxlength="20000" placeholder="公告内容，支持换行" style="width:100%;min-height:120px;"></textarea></div>
-        <label style="display:flex;align-items:center;gap:6px;color:#334155;font-size:12px;"><input type="checkbox" id="annEnabled" checked style="width:auto;"> 启用</label>
-        <div class="toolbar" style="margin-top:12px;">
-          <button class="btn primary" id="annSave">保存公告</button>
-          <button class="btn hidden" id="annCancel">取消编辑</button>
-          <span class="muted" id="annMsg"></span>
-        </div>
-      </div>
-      <div class="card">
-        <div class="toolbar" style="margin-bottom:10px;">
-          <h2 style="margin:0;">公告列表</h2>
-          <span class="muted" id="annCount"></span>
-          <span class="grow"></span>
-          <button class="btn" id="annRefresh">刷新</button>
-        </div>
-        <table>
-          <thead><tr><th>标题</th><th>发布时间</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody id="annRows"><tr><td colspan="4" class="empty">暂无公告</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel hidden" id="tab-banlogs">
-      <div class="card">
-        <div class="toolbar" style="margin-bottom:10px;">
-          <h2 style="margin:0;">封禁记录</h2>
-          <span class="grow"></span>
-          <button class="btn" id="logRefresh">刷新</button>
-        </div>
-        <table>
-          <thead><tr><th>时间</th><th>QQ</th><th>原因</th><th>时长</th><th>操作人</th><th>动作</th></tr></thead>
-          <tbody id="logRows"><tr><td colspan="6" class="empty">暂无记录</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel hidden" id="tab-subadmins">
-      <div class="card">
-        <h2>新增子管理员</h2>
-        <div class="grid2">
-          <div class="field"><label>备注名</label><input type="text" id="subName" maxlength="40" placeholder="用于记录操作人" style="width:100%;"></div>
-          <div class="field"><label>密码</label><input type="password" id="subPassword" placeholder="至少 6 位" style="width:100%;"></div>
-        </div>
-        <div class="toolbar" style="margin-top:10px;">
-          <button class="btn primary" id="subSave">新增子管理员</button>
-          <span class="muted" id="subMsg"></span>
-        </div>
-        <div class="hint" style="margin-top:8px;">子管理员在 `/ban` 页面登录，只能禁用账号；操作会记录备注名。</div>
-      </div>
-      <div class="card">
-        <div class="toolbar" style="margin-bottom:10px;">
-          <h2 style="margin:0;">子管理员列表</h2>
-          <span class="grow"></span>
-          <button class="btn" id="subRefresh">刷新</button>
-        </div>
-        <table>
-          <thead><tr><th>备注名</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody id="subRows"><tr><td colspan="4" class="empty">暂无子管理员</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel hidden" id="tab-online">
-      <div class="card">
-        <div class="toolbar" style="margin-bottom:10px;">
-          <h2 style="margin:0;">虚拟人数规则</h2>
-          <span class="grow"></span>
-          <a class="btn" href="/" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block;">打开数据面板</a>
-        </div>
-        <div class="tabs" style="margin-bottom:10px;">
-          <button class="tab active" data-game="fire">火影忍者Online</button>
-          <button class="tab" data-game="mini">4399小游戏</button>
-        </div>
-        <div class="rules" id="ruleList"></div>
-        <div class="toolbar" style="margin-top:10px;">
-          <button class="btn" id="ruleAdd">+ 添加规则</button>
-          <span class="grow"></span>
-          <button class="btn primary" id="ruleSave">保存</button>
-        </div>
-        <div class="hint" style="margin-top:8px;">显示人数 = 实际在线 + 虚拟人数 ± 浮动。浮动每 10 分钟变一次；时间段不能重叠；支持跨天（如 22:00–02:00）。</div>
-      </div>
-    </section>
-
-    <section class="panel hidden" id="tab-settings">
-      <div class="card">
-        <h2>修改管理员密码</h2>
-        <div class="grid2">
-          <div class="field"><label>原密码</label><input type="password" id="pwdOld" style="width:100%;"></div>
-          <div class="field"><label>新密码</label><input type="password" id="pwdNew" style="width:100%;"></div>
-        </div>
-        <div class="field"><label>确认新密码</label><input type="password" id="pwdNew2" style="width:100%;"></div>
-        <button class="btn primary" id="pwdSave">修改密码</button>
-        <div class="auth-msg" id="pwdMsg"></div>
-      </div>
-      <div class="card">
-        <h2>服务信息</h2>
-        <div class="hint" id="settingsInfo"></div>
-        <div class="toolbar" style="margin-top:10px;">
-          <button class="btn danger" id="btnLogout2">退出登录</button>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer>关闭窗口会最小化到托盘；右键托盘图标可退出。</footer>
 </div>
 
 <script>
@@ -329,14 +551,18 @@
   let editingUin = '';
   let announcements = [];
   let editingAnnId = '';
-  let subadmins = [];
-  let virtualRules = { fire: [], mini: [] };
-  let virtualGame = 'fire';
-  let virtualDirty = false;
+  let banTab = 'list';
+
+  const PAGE_META = {
+    overview: { title: '概览', desc: '实时在线与系统状态' },
+    announcements: { title: '公告', desc: '发布与管理启动器首页公告' },
+    ban: { title: '封禁管理', desc: '封禁列表、禁用申请与操作记录' },
+    settings: { title: '设置', desc: '管理员密码、邮件通知与服务信息' }
+  };
 
   function esc(v) {
-    return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
 
@@ -362,6 +588,12 @@
     });
   }
 
+  function setMsg(el, text, ok) {
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'auth-msg' + (text ? (ok === true ? ' ok' : ' err') : '');
+  }
+
   function showAuth(isSetup) {
     session = null;
     setupMode = !!isSetup;
@@ -374,27 +606,44 @@
       : '请输入管理员密码。首次使用请先在本机初始化密码。';
     $('authConfirmField').classList.toggle('hidden', !setupMode);
     $('authSubmit').textContent = setupMode ? '设置密码' : '登录';
-    $('authMsg').textContent = '';
+    setMsg($('authMsg'), '');
     $('authPassword').value = '';
     $('authPassword2').value = '';
-    setTimeout(function () { $('authPassword').focus(); }, 50);
+    setTimeout(function () { try { $('authPassword').focus(); } catch (e) {} }, 50);
   }
 
   function showApp() {
     $('authView').classList.add('hidden');
     $('appView').classList.remove('hidden');
+    showPage('overview');
     loadOverview();
     loadBlocklist();
-    loadVirtual();
+    loadBanRequests();
+    loadBanlogs();
+    loadMail();
     if (overviewTimer) clearInterval(overviewTimer);
     overviewTimer = setInterval(loadOverview, 5000);
   }
 
-  function setMsg(el, text, ok) {
-    if (!el) return;
-    el.textContent = text || '';
-    el.className = 'auth-msg ' + (text ? (ok ? 'ok' : 'err') : '');
+  function showPage(name) {
+    if (!PAGE_META[name]) name = 'overview';
+    document.querySelectorAll('.nav-item[data-page]').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.page === name);
+    });
+    ['overview', 'announcements', 'ban', 'settings'].forEach(function (p) {
+      $('page-' + p).classList.toggle('hidden', p !== name);
+    });
+    $('pageTitle').textContent = PAGE_META[name].title;
+    $('pageDesc').textContent = PAGE_META[name].desc;
+    if (name === 'overview') loadOverview();
+    if (name === 'announcements') loadAnnouncements();
+    if (name === 'ban') loadBanData();
+    if (name === 'settings') loadMail();
   }
+
+  document.querySelectorAll('.nav-item[data-page]').forEach(function (btn) {
+    btn.addEventListener('click', function () { showPage(btn.dataset.page); });
+  });
 
   // ---------- 登录 ----------
   $('authForm').addEventListener('submit', function (e) {
@@ -444,30 +693,12 @@
   $('btnLogout').addEventListener('click', doLogout);
   $('btnLogout2').addEventListener('click', doLogout);
 
-  // ---------- 标签 ----------
-  document.querySelectorAll('.tabs .tab[data-tab]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('.tabs .tab[data-tab]').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      ['overview', 'announcements', 'blocklist', 'banlogs', 'subadmins', 'online', 'settings'].forEach(function (name) {
-        $('tab-' + name).classList.toggle('hidden', name !== btn.dataset.tab);
-      });
-      if (btn.dataset.tab === 'announcements') loadAnnouncements();
-      if (btn.dataset.tab === 'blocklist') loadBlocklist();
-      if (btn.dataset.tab === 'banlogs') loadBanlogs();
-      if (btn.dataset.tab === 'subadmins') loadSubadmins();
-      if (btn.dataset.tab === 'online') loadVirtual();
-    });
-  });
-
   // ---------- 概览 ----------
   function loadOverview() {
     api('/api/overview').then(function (o) {
       if (!o || !o.ok) return;
-      $('ovFireDisplay').textContent = o.fire ? o.fire.display : 0;
-      $('ovFireActual').textContent = o.fire ? o.fire.actual : 0;
-      $('ovMiniDisplay').textContent = o.mini ? o.mini.display : 0;
-      $('ovMiniActual').textContent = o.mini ? o.mini.actual : 0;
+      $('ovFire').textContent = (o.fire && o.fire.actual) || 0;
+      $('ovMini').textContent = (o.mini && o.mini.actual) || 0;
       $('ovClients').textContent = o.clients || 0;
       $('ovActive10m').textContent = (o.active10m && o.active10m.clients) || 0;
       $('ovBlocked').textContent = o.blocked || 0;
@@ -478,16 +709,37 @@
       const recent = Array.isArray(o.recent) ? o.recent.slice().reverse() : [];
       const rows = recent.map(function (r) {
         return '<tr><td>' + esc(fmtTime(r.ts)) + '</td><td>' + esc(r.uniqueClients || 0) + '</td>' +
-          '<td>' + esc((r.fire && r.fire.actual) || 0) + ' / ' + esc((r.fire && r.fire.display) || 0) + '</td>' +
-          '<td>' + esc((r.mini && r.mini.actual) || 0) + ' / ' + esc((r.mini && r.mini.display) || 0) + '</td></tr>';
+          '<td>' + esc((r.fire && (r.fire.actual != null ? r.fire.actual : r.fire.display)) || 0) + '</td>' +
+          '<td>' + esc((r.mini && (r.mini.actual != null ? r.mini.actual : r.mini.display)) || 0) + '</td></tr>';
       });
       $('ovRecent').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" class="empty">暂无数据</td></tr>';
-      $('dashboardLink').textContent = location.origin + '/';
-      $('dashboardLink').href = '/';
-    }).catch(function () { /* 未登录时由 api 处理 */ });
+    }).catch(function () {});
   }
+  $('ovRefresh').addEventListener('click', loadOverview);
 
-  // ---------- 封禁管理 ----------
+  // ---------- 封禁管理（列表 / 申请 / 记录统一页） ----------
+  function loadBanData() {
+    loadBlocklist();
+    loadBanRequests();
+    loadBanlogs();
+  }
+  function showBanTab(name) {
+    banTab = ['list', 'requests', 'logs'].indexOf(name) >= 0 ? name : 'list';
+    document.querySelectorAll('#banTabs .seg-tab').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.bantab === banTab);
+    });
+    $('ban-list').classList.toggle('hidden', banTab !== 'list');
+    $('ban-requests').classList.toggle('hidden', banTab !== 'requests');
+    $('ban-logs').classList.toggle('hidden', banTab !== 'logs');
+    if (banTab === 'list') loadBlocklist();
+    if (banTab === 'requests') loadBanRequests();
+    if (banTab === 'logs') loadBanlogs();
+  }
+  document.querySelectorAll('#banTabs .seg-tab').forEach(function (b) {
+    b.addEventListener('click', function () { showBanTab(b.dataset.bantab); });
+  });
+  $('banRefreshAll').addEventListener('click', loadBanData);
+
   function loadBlocklist() {
     api('/api/admin/blocklist').then(function (data) {
       if (!data || !data.ok) return;
@@ -519,7 +771,7 @@
       '</tr>';
     });
     $('blockRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="6" class="empty">暂无封禁</td></tr>';
-    $('blockCount').textContent = '共 ' + blockEntries.length + ' 条';
+    $('blockCount').textContent = String(blockEntries.length);
   }
 
   function resetBlockForm() {
@@ -535,6 +787,12 @@
     $('blockCancel').classList.add('hidden');
   }
 
+  function normalizeUin(raw) {
+    const s = String(raw == null ? '' : raw).replace(/^o0*/i, '').replace(/\D/g, '');
+    const n = parseInt(s, 10);
+    return Number.isFinite(n) && n > 0 ? String(n) : '';
+  }
+
   function saveBlock() {
     const uin = normalizeUin($('blockUin').value);
     if (!uin) return alert('请输入有效 QQ 号');
@@ -544,6 +802,7 @@
       const t = v ? new Date(v).getTime() : 0;
       return Number.isFinite(t) ? t : 0;
     })();
+    if (!permanent && !expiry) return alert('请选择到期时间，或勾选永久封禁');
     api('/api/admin/blocklist', {
       method: 'POST',
       body: {
@@ -559,12 +818,6 @@
       loadBlocklist();
       loadOverview();
     }).catch(function (err) { alert(err.message || '保存失败'); });
-  }
-
-  function normalizeUin(raw) {
-    const s = String(raw == null ? '' : raw).replace(/^o0*/i, '').replace(/\D/g, '');
-    const n = parseInt(s, 10);
-    return Number.isFinite(n) && n > 0 ? String(n) : '';
   }
 
   $('blockSave').addEventListener('click', saveBlock);
@@ -624,11 +877,59 @@
       api('/api/admin/blocklist/delete', { method: 'POST', body: { uin: del.dataset.del } })
         .then(function (data) {
           if (!data || !data.ok) throw new Error((data && data.error) || '删除失败');
+          if (editingUin === del.dataset.del) resetBlockForm();
           loadBlocklist();
           loadOverview();
         }).catch(function (err) { alert(err.message || '删除失败'); });
     }
   });
+
+  function loadBanRequests() {
+    api('/api/admin/banrequests').then(function (data) {
+      if (!data || !data.ok) return;
+      const list = Array.isArray(data.requests) ? data.requests : [];
+      const statusText = { pending: '待审批', approved: '已通过', rejected: '已拒绝' };
+      const rows = list.map(function (r) {
+        const statusCls = r.status === 'approved' ? 'on' : (r.status === 'rejected' ? 'danger' : 'warn');
+        const status = '<span class="tag ' + statusCls + '">' + esc(statusText[r.status] || r.status || '-') + '</span>';
+        return '<tr>' +
+          '<td>' + esc(fmtTime(r.createdAt)) + '</td>' +
+          '<td>' + (r.type === 'unban' ? '<span class="tag off">解禁</span>' : '<span class="tag on">禁用</span>') + '</td>' +
+          '<td><b>' + esc(r.uin) + '</b></td>' +
+          '<td>' + (r.reason ? esc(r.reason) : '<span class="muted">-</span>') + '</td>' +
+          '<td>' + esc((r.contactType === 'phone' ? '电话 ' : 'QQ ') + (r.contactValue || '')) + '</td>' +
+          '<td>' + status + '</td>' +
+          '<td>' + (r.reviewedAt ? esc(fmtTime(r.reviewedAt)) : '<span class="muted">-</span>') + '</td>' +
+        '</tr>';
+      });
+      $('reqRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="7" class="empty">暂无申请</td></tr>';
+      $('reqCount').textContent = String(list.length);
+    }).catch(function () {});
+  }
+  $('reqRefresh').addEventListener('click', loadBanRequests);
+
+  function loadBanlogs() {
+    api('/api/admin/banlogs').then(function (data) {
+      if (!data || !data.ok) return;
+      const list = Array.isArray(data.logs) ? data.logs : [];
+      const actionText = { ban: '禁用', unban: '解禁', update: '更新' };
+      const rows = list.map(function (log) {
+        const act = actionText[log.action] || log.action || '-';
+        const actCls = log.action === 'unban' ? 'off' : (log.action === 'ban' ? 'danger' : 'warn');
+        return '<tr>' +
+          '<td>' + esc(fmtTime(log.createdAt)) + '</td>' +
+          '<td><b>' + esc(log.uin) + '</b></td>' +
+          '<td>' + (log.reason ? esc(log.reason) : '<span class="muted">-</span>') + '</td>' +
+          '<td>' + esc(log.duration || (log.expiresAt ? fmtTime(log.expiresAt) : '永久')) + '</td>' +
+          '<td>' + esc(log.operatorName || '主管理员') + '</td>' +
+          '<td><span class="tag ' + actCls + '">' + esc(act) + '</span></td>' +
+        '</tr>';
+      });
+      $('logRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="6" class="empty">暂无记录</td></tr>';
+      $('logCount').textContent = String(list.length);
+    }).catch(function () {});
+  }
+  $('logRefresh').addEventListener('click', loadBanlogs);
 
   // ---------- 公告 ----------
   function loadAnnouncements() {
@@ -653,7 +954,7 @@
     const rows = announcements.map(function (a) {
       const preview = String(a.content || '').replace(/\s+/g, ' ').slice(0, 60);
       return '<tr>' +
-        '<td><b>' + esc(a.title) + '</b>' + (preview ? '<div class="muted" style="margin-top:3px;">' + esc(preview) + '</div>' : '') + '</td>' +
+        '<td><b>' + esc(a.title) + '</b>' + (preview ? '<div class="subline">' + esc(preview) + '</div>' : '') + '</td>' +
         '<td>' + esc(fmtTime(a.createdAt)) + '</td>' +
         '<td>' + (a.enabled !== false ? '<span class="tag on">已发布</span>' : '<span class="tag off">已停用</span>') + '</td>' +
         '<td><div class="row-actions">' +
@@ -722,231 +1023,6 @@
     }
   });
 
-  // ---------- 封禁记录 ----------
-  function loadBanlogs() {
-    api('/api/admin/banlogs').then(function (data) {
-      if (!data || !data.ok) return;
-      const actionText = { ban: '禁用', unban: '解禁', update: '更新' };
-      const rows = (data.logs || []).map(function (log) {
-        return '<tr>' +
-          '<td>' + esc(fmtTime(log.createdAt)) + '</td>' +
-          '<td><b>' + esc(log.uin) + '</b></td>' +
-          '<td>' + (log.reason ? esc(log.reason) : '<span class="muted">-</span>') + '</td>' +
-          '<td>' + esc(log.duration || (log.expiresAt ? fmtTime(log.expiresAt) : '永久')) + '</td>' +
-          '<td>' + esc(log.operatorName || (log.operatorType === 'subadmin' ? '子管理员' : '主管理员')) + '</td>' +
-          '<td>' + esc(actionText[log.action] || log.action || '-') + '</td>' +
-        '</tr>';
-      });
-      $('logRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="6" class="empty">暂无记录</td></tr>';
-    }).catch(function () {});
-  }
-  $('logRefresh').addEventListener('click', loadBanlogs);
-
-  // ---------- 子管理员 ----------
-  function loadSubadmins() {
-    api('/api/admin/subadmins').then(function (data) {
-      if (!data || !data.ok) return;
-      subadmins = Array.isArray(data.subadmins) ? data.subadmins : [];
-      renderSubadmins();
-    }).catch(function () {});
-  }
-
-  function renderSubadmins() {
-    const rows = subadmins.map(function (s) {
-      return '<tr>' +
-        '<td><b>' + esc(s.name) + '</b></td>' +
-        '<td>' + esc(fmtTime(s.createdAt)) + '</td>' +
-        '<td>' + (s.enabled !== false ? '<span class="tag on">启用</span>' : '<span class="tag off">停用</span>') + '</td>' +
-        '<td><div class="row-actions">' +
-          '<button class="btn mini" data-sub-toggle="' + esc(s.id) + '">' + (s.enabled !== false ? '停用' : '启用') + '</button>' +
-          '<button class="btn mini" data-sub-pwd="' + esc(s.id) + '">重置密码</button>' +
-          '<button class="btn mini danger" data-sub-del="' + esc(s.id) + '">删除</button>' +
-        '</div></td></tr>';
-    });
-    $('subRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" class="empty">暂无子管理员</td></tr>';
-  }
-
-  $('subSave').addEventListener('click', function () {
-    const name = $('subName').value.trim();
-    const password = $('subPassword').value;
-    if (!name) { setMsg($('subMsg'), '请填写备注名'); return; }
-    if (password.length < 6) { setMsg($('subMsg'), '密码至少 6 位'); return; }
-    $('subSave').disabled = true;
-    api('/api/admin/subadmins', { method: 'POST', body: { name: name, password: password } })
-      .then(function (data) {
-        if (!data || !data.ok) throw new Error((data && data.error) || '新增失败');
-        $('subName').value = '';
-        $('subPassword').value = '';
-        setMsg($('subMsg'), '已新增', true);
-        loadSubadmins();
-      }).catch(function (err) { setMsg($('subMsg'), err.message || '新增失败'); })
-      .then(function () { $('subSave').disabled = false; });
-  });
-  $('subRefresh').addEventListener('click', loadSubadmins);
-  $('subRows').addEventListener('click', function (e) {
-    const toggle = e.target.closest('[data-sub-toggle]');
-    const pwd = e.target.closest('[data-sub-pwd]');
-    const del = e.target.closest('[data-sub-del]');
-    if (toggle) {
-      const s = subadmins.find(function (x) { return x.id === toggle.dataset.subToggle; });
-      if (!s) return;
-      api('/api/admin/subadmins/toggle', { method: 'POST', body: { id: s.id, enabled: s.enabled === false } })
-        .then(function (data) {
-          if (!data || !data.ok) throw new Error((data && data.error) || '操作失败');
-          loadSubadmins();
-        }).catch(function (err) { alert(err.message || '操作失败'); });
-      return;
-    }
-    if (pwd) {
-      const password = prompt('输入新的子管理员密码（至少 6 位）：');
-      if (!password) return;
-      api('/api/admin/subadmins/password', { method: 'POST', body: { id: pwd.dataset.subPwd, password: password } })
-        .then(function (data) {
-          if (!data || !data.ok) throw new Error((data && data.error) || '重置失败');
-          alert('密码已重置');
-        }).catch(function (err) { alert(err.message || '重置失败'); });
-      return;
-    }
-    if (del) {
-      if (!confirm('确定删除这个子管理员？')) return;
-      api('/api/admin/subadmins/delete', { method: 'POST', body: { id: del.dataset.subDel } })
-        .then(function (data) {
-          if (!data || !data.ok) throw new Error((data && data.error) || '删除失败');
-          loadSubadmins();
-        }).catch(function (err) { alert(err.message || '删除失败'); });
-    }
-  });
-
-  // ---------- 在线人数 ----------
-  function loadVirtual() {
-    api('/api/admin/virtual').then(function (data) {
-      if (!data || !data.ok) return;
-      virtualRules = {
-        fire: (data.virtual && data.virtual.fire) || [],
-        mini: (data.virtual && data.virtual.mini) || []
-      };
-      virtualDirty = false;
-      renderRules();
-    }).catch(function () {});
-  }
-
-  function makeTimeSelect(cls, val) {
-    const sel = document.createElement('select');
-    sel.className = 't ' + cls;
-    for (let i = 0; i < 24; i++) {
-      const o = document.createElement('option');
-      o.value = pad(i); o.textContent = pad(i);
-      sel.appendChild(o);
-    }
-    sel.value = val;
-    return sel;
-  }
-
-  function makeMinuteSelect(cls, val) {
-    const sel = document.createElement('select');
-    sel.className = 't ' + cls;
-    for (let i = 0; i < 60; i++) {
-      const o = document.createElement('option');
-      o.value = pad(i); o.textContent = pad(i);
-      sel.appendChild(o);
-    }
-    sel.value = val;
-    return sel;
-  }
-
-  function renderRules() {
-    const list = $('ruleList');
-    const rules = virtualRules[virtualGame] || [];
-    list.innerHTML = '';
-    if (!rules.length) {
-      list.innerHTML = '<div class="empty">还没有规则，点下面「+ 添加规则」</div>';
-      return;
-    }
-    rules.forEach(function (r, i) {
-      const start = (r.start || '00:00').split(':');
-      const end = (r.end || '00:00').split(':');
-      const card = document.createElement('div');
-      card.className = 'rule';
-
-      const line1 = document.createElement('div');
-      line1.className = 'line';
-      const lblS = document.createElement('span'); lblS.className = 'lbl'; lblS.textContent = '开始';
-      const sh = makeTimeSelect('sh', start[0] || '00');
-      const c1 = document.createElement('span'); c1.className = 'colon'; c1.textContent = ':';
-      const sm = makeMinuteSelect('sm', start[1] || '00');
-      const lblE = document.createElement('span'); lblE.className = 'lbl'; lblE.textContent = '结束';
-      const eh = makeTimeSelect('eh', end[0] || '00');
-      const c2 = document.createElement('span'); c2.className = 'colon'; c2.textContent = ':';
-      const em = makeMinuteSelect('em', end[1] || '00');
-      function sync() {
-        r.start = sh.value + ':' + sm.value;
-        r.end = eh.value + ':' + em.value;
-        virtualDirty = true;
-      }
-      [sh, sm, eh, em].forEach(function (el) { el.addEventListener('change', sync); });
-
-      const del = document.createElement('button');
-      del.className = 'del';
-      del.textContent = '✕';
-      del.title = '删除';
-      del.addEventListener('click', function () {
-        virtualRules[virtualGame].splice(i, 1);
-        virtualDirty = true;
-        renderRules();
-      });
-
-      [lblS, sh, c1, sm, lblE, eh, c2, em, del].forEach(function (el) { line1.appendChild(el); });
-      card.appendChild(line1);
-
-      const line2 = document.createElement('div');
-      line2.className = 'line';
-      const lblV = document.createElement('span'); lblV.className = 'lbl'; lblV.textContent = '虚拟人数';
-      const v = document.createElement('input');
-      v.type = 'number'; v.min = '0'; v.max = '9999'; v.className = 'num'; v.value = r.value;
-      v.addEventListener('input', function () { r.value = v.value; virtualDirty = true; });
-      const lblF = document.createElement('span'); lblF.className = 'lbl'; lblF.textContent = '浮动';
-      const f = document.createElement('input');
-      f.type = 'number'; f.min = '0'; f.max = '999'; f.className = 'num'; f.value = r.float;
-      f.addEventListener('input', function () { r.float = f.value; virtualDirty = true; });
-      [lblV, v, lblF, f].forEach(function (el) { line2.appendChild(el); });
-      card.appendChild(line2);
-
-      list.appendChild(card);
-    });
-  }
-
-  document.querySelectorAll('.tabs .tab[data-game]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('.tabs .tab[data-game]').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      virtualGame = btn.dataset.game;
-      renderRules();
-    });
-  });
-
-  $('ruleAdd').addEventListener('click', function () {
-    virtualRules[virtualGame].push({ start: '06:00', end: '09:00', value: 0, float: 0 });
-    virtualDirty = true;
-    renderRules();
-  });
-
-  $('ruleSave').addEventListener('click', function () {
-    $('ruleSave').disabled = true;
-    api('/api/admin/virtual', {
-      method: 'POST',
-      body: virtualRules
-    }).then(function (data) {
-      if (!data || !data.ok) throw new Error((data && data.error) || '保存失败');
-      virtualDirty = false;
-      $('ruleSave').textContent = '已保存';
-      setTimeout(function () { $('ruleSave').textContent = '保存'; }, 1200);
-    }).catch(function (err) {
-      alert(err.message || '保存失败');
-    }).then(function () {
-      $('ruleSave').disabled = false;
-    });
-  });
-
   // ---------- 设置 ----------
   $('pwdSave').addEventListener('click', function () {
     const oldPassword = $('pwdOld').value;
@@ -967,7 +1043,67 @@
     });
   });
 
-  // ---------- 初始化 ----------
+  function loadMail() {
+    api('/api/admin/mail').then(function (data) {
+      if (!data || !data.ok || !data.mail) return;
+      const m = data.mail;
+      $('mailHost').value = m.host || '';
+      $('mailPort').value = m.port || 465;
+      $('mailUser').value = m.username || '';
+      $('mailPass').value = '';
+      $('mailPass').placeholder = m.passwordSet ? '已配置，留空表示不修改' : '请填写 POP3/SMTP 授权码';
+      $('mailTo').value = m.to || '';
+      $('mailFallback').value = m.fallbackTo || '';
+      $('mailPublicUrl').value = m.publicUrl || '';
+      $('mailSecure').value = m.secure === false ? '0' : '1';
+    }).catch(function () {});
+  }
+
+  function saveMail() {
+    const body = {
+      host: $('mailHost').value.trim(),
+      port: Number($('mailPort').value) || 465,
+      secure: $('mailSecure').value !== '0',
+      username: $('mailUser').value.trim(),
+      to: $('mailTo').value.trim(),
+      fallbackTo: $('mailFallback').value.trim(),
+      publicUrl: $('mailPublicUrl').value.trim()
+    };
+    const password = $('mailPass').value;
+    if (password) body.password = password;
+    return api('/api/admin/mail', { method: 'POST', body: body }).then(function (data) {
+      if (!data || !data.ok) throw new Error((data && data.error) || '保存失败');
+      $('mailPass').value = '';
+      $('mailPass').placeholder = '已配置，留空表示不修改';
+      return data;
+    });
+  }
+
+  $('mailSave').addEventListener('click', function () {
+    setMsg($('mailMsg'), '');
+    saveMail().then(function () {
+      setMsg($('mailMsg'), '邮件设置已保存', true);
+    }).catch(function (err) {
+      setMsg($('mailMsg'), err.message || '保存失败');
+    });
+  });
+
+  $('mailTest').addEventListener('click', function () {
+    setMsg($('mailMsg'), '');
+    $('mailTest').disabled = true;
+    saveMail().then(function () {
+      return api('/api/admin/mail/test', { method: 'POST', body: {} });
+    }).then(function (data) {
+      if (!data || !data.ok) throw new Error((data && data.error) || '测试邮件发送失败');
+      setMsg($('mailMsg'), '测试邮件已发送到 ' + (data.to || '收件邮箱') + (data.fallbackUsed ? '（备用邮箱）' : ''), true);
+    }).catch(function (err) {
+      setMsg($('mailMsg'), err.message || '测试邮件发送失败');
+    }).then(function () {
+      $('mailTest').disabled = false;
+    });
+  });
+
+  // ---------- 启动 ----------
   function bootstrap() {
     fetch('/api/admin/session', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
@@ -984,11 +1120,12 @@
         } else {
           showAuth(false);
         }
-        $('settingsInfo').innerHTML = '<div>管理后台：' + esc(location.origin + '/admin') +
-          '<br>禁用后台：' + esc(location.origin + '/ban') +
-          '<br>公开面板：' + esc(location.origin + '/') +
-          '<br>封禁接口：' + esc(location.origin + '/api/blocklist') +
-          '<br>启动器上报：POST ' + esc(location.origin + '/report') + '</div>';
+        $('settingsInfo').innerHTML = '<b>管理后台</b>：' + esc(location.origin + '/admin') +
+          '<br><b>禁用申请审批</b>：' + esc(location.origin + '/ban-review') +
+          '<br><b>公开面板</b>：' + esc(location.origin + '/') +
+          '<br><b>封禁接口</b>：' + esc(location.origin + '/api/blocklist') +
+          '<br><b>申请接口</b>：POST ' + esc(location.origin + '/api/ban/request') +
+          '<br><b>启动器上报</b>：POST ' + esc(location.origin + '/report');
       })
       .catch(function () { showAuth(false); });
   }

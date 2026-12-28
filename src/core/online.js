@@ -117,7 +117,7 @@ function getClientId() {
   return clientId;
 }
 
-function postJson(pathname, body) {
+function postJson(pathname, body, timeoutMs) {
   return new Promise((resolve) => {
     let payload;
     let url;
@@ -142,13 +142,12 @@ function postJson(pathname, body) {
         res.setEncoding('utf8');
         res.on('data', (c) => { raw += c; });
         res.on('end', () => {
-          if (res.statusCode !== 200) return resolve(null);
           try { resolve(JSON.parse(raw)); } catch (e) { resolve(null); }
         });
         res.on('error', () => resolve(null));
       });
       req.on('error', () => resolve(null));
-      req.setTimeout(REQUEST_TIMEOUT, () => {
+      req.setTimeout(timeoutMs || REQUEST_TIMEOUT, () => {
         try { req.destroy(); } catch (e) { /* ignore */ }
         resolve(null);
       });

@@ -2611,6 +2611,43 @@
     }
     function hideDropLine() { if (dropLineEl) dropLineEl.style.display = 'none'; }
 
+    // CSS zoom 下的坐标换算：Electron 11 中 CSS zoom 只影响实际绘制，不影响 getBoundingClientRect；
+    // 而指针事件的 clientX/Y 是视觉坐标。拖动 ghost / 落点 / 插入线都必须使用视觉坐标，
+    // 否则 2K 屏（uiScale / toolbarScale > 1）拖动会变小且位置错位。
+    function cssCumulativeZoom(el) {
+      let z = 1;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const v = parseFloat(window.getComputedStyle(n).zoom);
+        if (v > 0 && v !== 1) z *= v;
+      }
+      return z;
+    }
+
+    function getVisualRect(el) {
+      const r = el.getBoundingClientRect();
+      const z = cssCumulativeZoom(el);
+      const ow = el.offsetWidth || 0;
+      const oh = el.offsetHeight || 0;
+      let already = false;
+      if (z !== 1 && ow > 0 && oh > 0) {
+        const unscaledErr = Math.abs(r.width - ow) + Math.abs(r.height - oh);
+        const scaledErr = Math.abs(r.width - ow * z) + Math.abs(r.height - oh * z);
+        already = scaledErr < unscaledErr;
+      }
+      const k = (z !== 1 && !already) ? z : 1;
+      const left = r.left * k;
+      const top = r.top * k;
+      const width = r.width * k;
+      const height = r.height * k;
+      return {
+        left: left, top: top, width: width, height: height,
+        right: left + width, bottom: top + height,
+        zoom: z,
+        layoutWidth: already ? r.width / z : r.width,
+        layoutHeight: already ? r.height / z : r.height
+      };
+    }
+
     // 计算插入位置时排除正在拖动的项，否则第一项往下拖会被 `from < insertIndex` 抵消
     function getDragItems(listEl) {
       return Array.prototype.slice.call(listEl.children).filter(function (x) {
@@ -2624,11 +2661,11 @@
 
     function computeDropIndex(listEl, vertical, clientX, clientY) {
       const items = getDragItems(listEl);
-      const rect = listEl.getBoundingClientRect();
+      const rect = getVisualRect(listEl);
       const pos = vertical ? clientY : clientX;
       let idx = items.length;
       for (let i = 0; i < items.length; i++) {
-        const r = items[i].getBoundingClientRect();
+        const r = getVisualRect(items[i]);
         const mid = vertical ? (r.top + r.height / 2) : (r.left + r.width / 2);
         if (pos < mid) { idx = i; break; }
       }
@@ -2643,10 +2680,12 @@
       if (vertical) {
         // 侧边栏是竖排：画一条横线
         let y;
+        const first = items.length ? getVisualRect(items[0]) : null;
+        const last = items.length ? getVisualRect(items[items.length - 1]) : null;
         if (!items.length) y = rect.top + 10;
-        else if (info.idx <= 0) y = items[0].getBoundingClientRect().top - 2;
-        else if (info.idx >= items.length) y = items[items.length - 1].getBoundingClientRect().bottom + 1;
-        else y = (items[info.idx - 1].getBoundingClientRect().bottom + items[info.idx].getBoundingClientRect().top) / 2;
+        else if (info.idx <= 0) y = first.top - 2;
+        else if (info.idx >= items.length) y = last.bottom + 1;
+        else y = (getVisualRect(items[info.idx - 1]).bottom + getVisualRect(items[info.idx]).top) / 2;
         line.style.left = (rect.left + 8) + 'px';
         line.style.top = (y - 1) + 'px';
         line.style.width = Math.max(40, rect.width - 16) + 'px';
@@ -2654,11 +2693,13 @@
       } else {
         // 顶栏是横排：画一条竖线（和 Chrome 一样）
         let x;
+        const first = items.length ? getVisualRect(items[0]) : null;
+        const last = items.length ? getVisualRect(items[items.length - 1]) : null;
         if (!items.length) x = rect.left + 4;
-        else if (info.idx <= 0) x = items[0].getBoundingClientRect().left - 2;
-        else if (info.idx >= items.length) x = items[items.length - 1].getBoundingClientRect().right + 1;
-        else x = (items[info.idx - 1].getBoundingClientRect().right + items[info.idx].getBoundingClientRect().left) / 2;
-        const h = items.length ? items[0].getBoundingClientRect().height : rect.height;
+        else if (info.idx <= 0) x = first.left - 2;
+        else if (info.idx >= items.length) x = last.right + 1;
+        else x = (getVisualRect(items[info.idx - 1]).right + getVisualRect(items[info.idx]).left) / 2;
+        const h = first ? first.height : rect.height;
         line.style.left = (x - 1) + 'px';
         line.style.top = (rect.top + (rect.height - h) / 2) + 'px';
         line.style.width = '3px';
@@ -2666,22 +2707,21 @@
       }
     }
 
-    // 统一的拖拽 ghost：按源元素所在容器的 CSS zoom 反向缩放内容（宽高 / zoom + transform scale），
-    // 否则侧边栏（zoom: --uiScale）/ 顶栏（zoom: --toolbarScale）在 125% 等缩放下，
-    // ghost 挂到 body 后少了 zoom，会突然变小一号、文字挤在左上角。
-    function makeDragGhost(el, r, markActive) {
+    // 统一的拖拽 ghost：按源元素所在容器的 CSS zoom 还原视觉尺寸和位置，
+    // 否则侧边栏（zoom: --uiScale）/ 顶栏（zoom: --toolbarScale）在 2K 屏等缩放下，
+    // ghost 挂到 body 后少了 zoom，会突然变小一号、位置也对不上。
+    function makeDragGhost(el, info, markActive) {
       const ghost = el.cloneNode(true);
       ghost.classList.add('tab-drag-ghost');
       ghost.classList.remove('dragging');
       if (markActive) { ghost.classList.add('active'); ghost.classList.remove('hidden'); }
-      let zoom = (el.offsetWidth > 0 && r.width > 0) ? (r.width / el.offsetWidth) : 1;
-      if (!(zoom > 0.05) || Math.abs(zoom - 1) < 0.01) zoom = 1;
-      ghost.style.width = (r.width / zoom) + 'px';
-      ghost.style.height = (r.height / zoom) + 'px';
+      const zoom = info.zoom || 1;
+      ghost.style.width = info.layoutWidth + 'px';
+      ghost.style.height = info.layoutHeight + 'px';
       ghost.style.boxSizing = 'border-box';
       ghost.style.margin = '0';
       ghost.style.transformOrigin = 'top left';
-      setGhostPos(ghost, zoom, r.left, r.top);
+      setGhostPos(ghost, zoom, info.left, info.top);
       document.body.appendChild(ghost);
       return { ghost: ghost, zoom: zoom };
     }
@@ -2694,7 +2734,7 @@
     // 拖到列表边缘时自动滚动（侧栏竖向 / 顶栏横向），否则标签或账号一多就拖不到看不见的位置
     function autoScrollList(listEl, vertical, x, y) {
       if (!listEl) return false;
-      const r = listEl.getBoundingClientRect();
+      const r = getVisualRect(listEl);
       const EDGE = 40;
       const MAX = 16;
       if (vertical) {
@@ -2744,21 +2784,21 @@
       return { listEl: listEl, vertical: vertical };
     }
 
-    function setupDragVisuals(st, el, r, markActive) {
+    function setupDragVisuals(st, el, info, markActive) {
       const cs = window.getComputedStyle(el);
       const ph = document.createElement('div');
       ph.className = 'tab-placeholder';
-      ph.style.width = r.width + 'px';
-      ph.style.height = r.height + 'px';
+      ph.style.width = info.layoutWidth + 'px';
+      ph.style.height = info.layoutHeight + 'px';
       ph.style.flex = '0 0 auto';
       ph.style.margin = cs.margin;
       ph.style.boxSizing = 'border-box';
       st.placeholder = ph;
-      const made = makeDragGhost(el, r, markActive);
+      const made = makeDragGhost(el, info, markActive);
       st.ghost = made.ghost;
       st.ghostZoom = made.zoom;
-      st.ghostW = r.width;
-      st.ghostH = r.height;
+      st.ghostW = info.width;
+      st.ghostH = info.height;
       el.classList.add('dragging');
     }
 
@@ -2853,7 +2893,7 @@
 
     function bindTabDrag(el, tab) {
       bindPointerDrag(el, '.tab-close, .tab-sidebar-close', function (el, e) {
-        const r = el.getBoundingClientRect();
+        const r = getVisualRect(el);
         const li = dragListInfo(el);
         dragState = {
           tabId: tab.id, dropped: false, hidePending: true, over: null, preview: null,
@@ -2916,7 +2956,7 @@
       // ghost 只夹在源标签栏内：侧栏锁横向只上下动，顶栏锁纵向只左右动
       if (dragState.ghost) {
         const src = dragState.sourceEl;
-        const lr = (src && src.parentNode ? src.parentNode : listEl).getBoundingClientRect();
+        const lr = getVisualRect(src && src.parentNode ? src.parentNode : listEl);
         let left;
         let top;
         if (vertical) {
@@ -3048,7 +3088,7 @@
       if (!account || account.id === undefined || account.id === null) return;
       // 按钮 / 下拉框不参与拖拽，避免影响点击和选择区服
       bindPointerDrag(el, 'button, select, input, textarea, a', function (el, e) {
-        const r = el.getBoundingClientRect();
+        const r = getVisualRect(el);
         const li = dragListInfo(el);
         dragState = {
           accountId: String(account.id), dropped: false, hidePending: true,
@@ -3953,7 +3993,9 @@
       const stageW = Math.max(640, Math.min(1920, stageWidth || (renderConfig && renderConfig.width) || 1792));
       const stageH = Math.round(stageW * 9 / 16);
       const raw = Math.max(cw / stageW, ch / stageH);
-      const zoom = Math.max(1, Math.min(4, Math.ceil(raw * 8 - 1e-6) / 8));
+      // 允许缩小（zoom < 1）：选 1920×1080 时即使窗口实际只有 1632px 宽，也能按更接近 1920 的逻辑像素渲染再缩放到窗口，
+      // 否则所有 ≥ 窗口宽度的档位都会被 max(1) 卡成 1x，看起来「选什么都没变化」；仍按 1/8 步进避免地图接缝
+      const zoom = Math.max(0.5, Math.min(4, Math.ceil(raw * 8 - 1e-6) / 8));
       return {
         stageW: Math.max(640, Math.round(cw / zoom)),
         stageH: Math.max(360, Math.round(ch / zoom)),

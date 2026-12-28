@@ -10,6 +10,8 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
+const tls = require('tls');
+const net = require('net');
 
 const WINDOW_W = 920;
 const WINDOW_H = 760;
@@ -31,27 +33,36 @@ const ARCHIVE_DIR = path.join(STATS_DIR, 'archive');
 const LEGACY_STATS_FILE = path.join(CONFIG_DIR, 'stats.json');
 const DASHBOARD_FILE = path.join(__dirname, 'dashboard.html');
 const ADMIN_FILE = path.join(__dirname, 'index.html');
-const BAN_FILE = path.join(__dirname, 'ban.html');
+const REVIEW_FILE = path.join(__dirname, 'ban-review.html');
 
 const DEFAULT_CONFIG = {
   port: 10001,
-  virtual: { fire: [], mini: [] },
   admin: { salt: '', hash: '' },
   blocklist: [],
-  subadmins: [],
   announcements: [],
-  banLogs: []
+  banLogs: [],
+  banRequests: [],
+  mail: {
+    host: 'smtp.163.com',
+    port: 465,
+    secure: true,
+    username: 'a3025863517@163.com',
+    password: '',
+    fromName: '火影忍者启动器',
+    to: 'a3025863517@163.com',
+    fallbackTo: '3025863517@qq.com',
+    publicUrl: 'http://49.235.142.253:10001'
+  }
 };
 
 const SESSION_TTL = 12 * 60 * 60 * 1000;   // 管理后台登录 12 小时
-const SUB_SESSION_TTL = 8 * 60 * 60 * 1000; // 禁用后台登录 8 小时
 const LOGIN_WINDOW = 60 * 1000;
 const LOGIN_MAX_FAILS = 5;
 const MAX_ADMIN_BODY = 64 * 1024;
 const MAX_BLOCKLIST = 5000;
-const MAX_SUBADMINS = 20;
 const MAX_ANNOUNCEMENTS = 200;
 const MAX_BAN_LOGS = 5000;
+const MAX_BAN_REQUESTS = 2000;
 const MAX_AUDIT_BYTES = 2 * 1024 * 1024;
 const HEADLESS = process.env.HYOL_SERVER_HEADLESS === '1';
 
@@ -63,11 +74,11 @@ let tray = null;
 let win = null;
 let isQuitting = false;
 let adminHtml = '';
-let banHtml = '';
+let reviewHtml = '';
 let dashboardHtml = '';
 const sessions = new Map();       // token -> { expiresAt }
-const subSessions = new Map();    // token -> { id, name, expiresAt }
 const loginFails = new Map();     // key -> { count, resetAt }
+const banReqHits = new Map();     // ip -> { count, resetAt }
 
 const clients = new Map();   // id -> { fire, mini, version, ts }
 let history = [];            // 10 分钟快照
@@ -95,19 +106,6 @@ function normalizeConfig(data) {
   const port = Number(data.port);
   if (Number.isFinite(port) && port > 0 && port < 65536) out.port = Math.floor(port);
 
-  for (const game of ['fire', 'mini']) {
-    const list = data.virtual && Array.isArray(data.virtual[game]) ? data.virtual[game] : [];
-    out.virtual[game] = list
-      .filter((r) => r && isValidTime(r.start) && isValidTime(r.end))
-      .slice(0, 50)
-      .map((r) => ({
-        start: r.start,
-        end: r.end,
-        value: clampInt(r.value, 0, 9999),
-        float: clampInt(r.float, 0, 999)
-      }));
-  }
-
   const admin = data.admin && typeof data.admin === 'object' ? data.admin : {};
   out.admin = {
     salt: typeof admin.salt === 'string' ? admin.salt.slice(0, 128) : '',
@@ -120,11 +118,6 @@ function normalizeConfig(data) {
     .filter(Boolean)
     .slice(0, MAX_BLOCKLIST);
 
-  out.subadmins = (Array.isArray(data.subadmins) ? data.subadmins : [])
-    .map(normalizeSubadmin)
-    .filter(Boolean)
-    .slice(0, MAX_SUBADMINS);
-
   out.announcements = (Array.isArray(data.announcements) ? data.announcements : [])
     .map(normalizeAnnouncement)
     .filter(Boolean)
@@ -134,6 +127,12 @@ function normalizeConfig(data) {
     .map(normalizeBanLog)
     .filter(Boolean)
     .slice(-MAX_BAN_LOGS);
+
+  out.mail = normalizeMailConfig(data.mail);
+  out.banRequests = (Array.isArray(data.banRequests) ? data.banRequests : [])
+    .map(normalizeBanRequest)
+    .filter(Boolean)
+    .slice(-MAX_BAN_REQUESTS);
 
   return out;
 }
@@ -187,21 +186,6 @@ function randomId() {
   return crypto.randomBytes(9).toString('hex');
 }
 
-function normalizeSubadmin(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const name = String(raw.name || '').trim().slice(0, 40);
-  if (!name || !raw.salt || !raw.hash) return null;
-  const now = Date.now();
-  return {
-    id: String(raw.id || '').trim().slice(0, 32) || randomId(),
-    name: name,
-    salt: String(raw.salt).slice(0, 128),
-    hash: String(raw.hash).slice(0, 256),
-    enabled: raw.enabled !== false,
-    createdAt: Number(raw.createdAt) || now,
-    updatedAt: Number(raw.updatedAt) || now
-  };
-}
 
 function normalizeAnnouncement(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -234,6 +218,60 @@ function normalizeBanLog(raw) {
     operatorId: String(raw.operatorId || '').slice(0, 32),
     operatorName: String(raw.operatorName || '').slice(0, 60),
     createdAt: Number(raw.createdAt) || Date.now()
+  };
+}
+
+function normalizeMailConfig(raw) {
+  const def = DEFAULT_CONFIG.mail;
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const port = Number(r.port);
+  return {
+    host: String(r.host || def.host).trim().slice(0, 100) || def.host,
+    port: Number.isFinite(port) && port > 0 && port < 65536 ? Math.floor(port) : def.port,
+    secure: r.secure !== undefined ? r.secure !== false : def.secure,
+    username: String(r.username !== undefined ? r.username : def.username).trim().slice(0, 120),
+    password: String(r.password || '').slice(0, 256),
+    fromName: String(r.fromName !== undefined ? r.fromName : def.fromName).slice(0, 60),
+    to: String(r.to !== undefined ? r.to : def.to).trim().slice(0, 120),
+    fallbackTo: String(r.fallbackTo !== undefined ? r.fallbackTo : def.fallbackTo).trim().slice(0, 120),
+    publicUrl: String(r.publicUrl !== undefined ? r.publicUrl : def.publicUrl).trim().replace(/\/+$/, '').slice(0, 200)
+  };
+}
+
+function normalizeContactValue(type, raw) {
+  const value = String(raw == null ? '' : raw).trim();
+  if (type === 'phone') {
+    const digits = value.replace(/\D/g, '');
+    return digits.length >= 6 && digits.length <= 15 ? digits : '';
+  }
+  const qq = normalizeUin(value);
+  return qq && qq.length >= 5 && qq.length <= 15 ? qq : '';
+}
+
+function normalizeBanRequest(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const uin = normalizeUin(raw.uin);
+  if (!uin) return null;
+  const contactType = raw.contactType === 'phone' ? 'phone' : 'qq';
+  const contactValue = normalizeContactValue(contactType, raw.contactValue);
+  if (!contactValue) return null;
+  const status = ['pending', 'approved', 'rejected'].indexOf(raw.status) >= 0 ? raw.status : 'pending';
+  const now = Date.now();
+  return {
+    id: String(raw.id || '').trim().slice(0, 32) || randomId(),
+    token: String(raw.token || '').trim().slice(0, 128) || crypto.randomBytes(24).toString('hex'),
+    type: raw.type === 'unban' ? 'unban' : 'ban',
+    uin: uin,
+    reason: String(raw.reason || '').slice(0, 200),
+    contactType: contactType,
+    contactValue: contactValue,
+    status: status,
+    createdAt: Number(raw.createdAt) || now,
+    reviewedAt: Number(raw.reviewedAt) || 0,
+    emailSent: raw.emailSent === true,
+    emailTo: String(raw.emailTo || '').slice(0, 120),
+    emailError: String(raw.emailError || '').slice(0, 300),
+    baseUrl: String(raw.baseUrl || '').slice(0, 200)
   };
 }
 
@@ -400,53 +438,22 @@ function loginFailed(ip) {
   rec.count++;
 }
 
+function allowBanRequest(ip) {
+  const now = Date.now();
+  const rec = banReqHits.get(ip);
+  if (!rec || rec.resetAt <= now) {
+    banReqHits.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    return true;
+  }
+  if (rec.count >= 10) return false;
+  rec.count++;
+  return true;
+}
+
 function sessionCookie(token) {
   return 'hyol_admin=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(SESSION_TTL / 1000);
 }
 
-function subSessionCookie(token) {
-  return 'hyol_ban=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(SUB_SESSION_TTL / 1000);
-}
-
-function findSubadminByName(name) {
-  const key = String(name || '').trim();
-  if (!key) return null;
-  return config.subadmins.find((s) => s.name === key) || null;
-}
-
-function verifySubadmin(name, password) {
-  const sub = findSubadminByName(name);
-  if (!sub || sub.enabled === false) return null;
-  try {
-    const actual = Buffer.from(hashPassword(password, sub.salt), 'hex');
-    const expected = Buffer.from(sub.hash, 'hex');
-    if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
-    return sub;
-  } catch (e) {
-    return null;
-  }
-}
-
-function getSubSession(req) {
-  const token = parseCookies(req).hyol_ban;
-  if (!token) return null;
-  const entry = subSessions.get(token);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    subSessions.delete(token);
-    return null;
-  }
-  return { token: token, entry: entry };
-}
-
-function requireSub(req, res) {
-  const session = getSubSession(req);
-  if (!session) {
-    send(res, 401, { ok: false, error: '未登录', login: true });
-    return null;
-  }
-  return session;
-}
 
 function publicAnnouncements() {
   return config.announcements
@@ -483,6 +490,215 @@ function addBanLog(entry) {
   return saveConfig();
 }
 
+// ---------- 禁用申请 / 解禁申请 + 邮件审批 ----------
+function escapeHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+}
+
+function publicMailConfig() {
+  const m = config.mail || {};
+  return {
+    host: m.host || '',
+    port: m.port || 465,
+    secure: m.secure !== false,
+    username: m.username || '',
+    fromName: m.fromName || '',
+    to: m.to || '',
+    fallbackTo: m.fallbackTo || '',
+    publicUrl: m.publicUrl || '',
+    passwordSet: !!(m.password && String(m.password).length)
+  };
+}
+
+function mailConfigured() {
+  const m = config.mail || {};
+  return !!(m.host && m.username && m.password && m.to);
+}
+
+function encodeMailHeader(text) {
+  return '=?UTF-8?B?' + Buffer.from(String(text || ''), 'utf8').toString('base64') + '?=';
+}
+
+function buildMimeMessage(cfg, to, subject, html) {
+  const fromName = cfg.fromName ? encodeMailHeader(cfg.fromName) + ' ' : '';
+  const b64 = Buffer.from(String(html || ''), 'utf8').toString('base64')
+    .replace(/.{1,76}/g, '$&\r\n').replace(/\r\n$/, '');
+  return [
+    'From: ' + fromName + '<' + cfg.username + '>',
+    'To: <' + to + '>',
+    'Subject: ' + encodeMailHeader(subject),
+    'Date: ' + new Date().toUTCString(),
+    'Message-ID: <' + randomId() + '@' + (cfg.host || 'localhost') + '>',
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    b64
+  ].join('\r\n');
+}
+
+// 极简 SMTP 客户端：不依赖第三方包，支持 465 SSL/TLS 与普通 TCP。
+function sendSmtpMail(cfg, to, subject, html) {
+  return new Promise((resolve, reject) => {
+    const host = cfg.host;
+    const port = Number(cfg.port) || 465;
+    const secure = cfg.secure !== false;
+    let socket = null;
+    let buffer = '';
+    let responseLines = [];
+    const queued = [];
+    let pending = null;
+    let finished = false;
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      try { if (socket) socket.destroy(); } catch (e) { /* ignore */ }
+    };
+    const fail = (err) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+    const succeed = (value) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve(value);
+    };
+    const onData = (chunk) => {
+      if (finished) return;
+      buffer += chunk.toString('utf8');
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '');
+        buffer = buffer.slice(idx + 1);
+        responseLines.push(line);
+        if (/^\d{3} /.test(line)) {
+          const response = { code: parseInt(line.slice(0, 3), 10), text: responseLines.join('\n') };
+          responseLines = [];
+          if (pending) {
+            const p = pending;
+            pending = null;
+            p.resolve(response);
+          } else {
+            queued.push(response);
+          }
+        }
+      }
+    };
+    const waitResponse = () => {
+      if (queued.length) return Promise.resolve(queued.shift());
+      return new Promise((resolveWait, rejectWait) => {
+        pending = { resolve: resolveWait, reject: rejectWait };
+      });
+    };
+    const expect = async (codes, label) => {
+      const r = await waitResponse();
+      if (codes.indexOf(r.code) < 0) throw new Error((label || 'SMTP') + '失败：' + r.text);
+      return r;
+    };
+    const command = async (line, codes) => {
+      socket.write(line + '\r\n');
+      return expect(codes, line.split(' ')[0]);
+    };
+    const attach = (sock) => {
+      socket = sock;
+      sock.setEncoding('utf8');
+      sock.on('data', onData);
+      sock.on('error', (e) => fail(e));
+      sock.on('close', () => { if (!finished) fail(new Error('SMTP 连接已关闭')); });
+    };
+
+    timer = setTimeout(() => fail(new Error('SMTP 超时')), 20000);
+    try {
+      attach(secure
+        ? tls.connect({ host: host, port: port, servername: host })
+        : net.connect({ host: host, port: port }));
+    } catch (e) {
+      fail(e);
+      return;
+    }
+
+    (async () => {
+      await expect([220], '连接邮件服务器');
+      await command('EHLO localhost', [250]);
+      await command('AUTH LOGIN', [334]);
+      await command(Buffer.from(cfg.username, 'utf8').toString('base64'), [334]);
+      await command(Buffer.from(cfg.password, 'utf8').toString('base64'), [235]);
+      await command('MAIL FROM:<' + cfg.username + '>', [250]);
+      await command('RCPT TO:<' + to + '>', [250, 251]);
+      await command('DATA', [354]);
+      socket.write(buildMimeMessage(cfg, to, subject, html) + '\r\n.\r\n');
+      await expect([250], '发送邮件正文');
+      try { socket.write('QUIT\r\n'); } catch (e) { /* ignore */ }
+      succeed({ to: to });
+    })().catch(fail);
+  });
+}
+
+async function sendNotificationMail(subject, html) {
+  if (!mailConfigured()) {
+    return { ok: false, to: '', fallbackUsed: false, error: '尚未配置 SMTP 授权码 / 发件邮箱 / 收件邮箱' };
+  }
+  const cfg = config.mail;
+  const targets = [];
+  if (cfg.to) targets.push(cfg.to);
+  if (cfg.fallbackTo && cfg.fallbackTo !== cfg.to) targets.push(cfg.fallbackTo);
+  let lastError = '';
+  for (let i = 0; i < targets.length; i++) {
+    try {
+      await sendSmtpMail(cfg, targets[i], subject, html);
+      return { ok: true, to: targets[i], fallbackUsed: i > 0, error: '' };
+    } catch (e) {
+      lastError = (e && e.message) || String(e);
+    }
+  }
+  return { ok: false, to: targets[0] || '', fallbackUsed: false, error: lastError || '发送失败' };
+}
+
+function requestBaseUrl(req) {
+  const configured = String((config.mail && config.mail.publicUrl) || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const host = req && req.headers && req.headers.host
+    ? String(req.headers.host)
+    : ('49.235.142.253:' + DEFAULT_PORT);
+  return 'http://' + host;
+}
+
+function findBanRequestByToken(token) {
+  const key = String(token || '').trim();
+  if (!key) return null;
+  return config.banRequests.find((r) => r.token === key) || null;
+}
+
+function findLatestBanRequest(uin) {
+  const list = config.banRequests.filter((r) => r.type === 'ban' && r.uin === uin && r.status !== 'rejected')
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return list[0] || null;
+}
+
+function buildRequestEmailHtml(req, baseUrl) {
+  const typeLabel = req.type === 'unban' ? '申请解禁' : '申请禁用';
+  const contactLabel = req.contactType === 'phone' ? '联系电话' : '联系QQ';
+  const reviewUrl = String(baseUrl || '').replace(/\/+$/, '') + '/ban-review?token=' + encodeURIComponent(req.token);
+  const created = new Date(req.createdAt || Date.now()).toLocaleString('zh-CN', { hour12: false });
+  return '<div style="font-family:Microsoft YaHei,Arial,sans-serif;line-height:1.8;color:#1e293b;">' +
+    '<h2 style="color:#0f766e;margin:0 0 12px;">火影忍者启动器 · ' + typeLabel + '</h2>' +
+    '<p style="margin:4px 0;"><b>QQ 账号：</b>' + escapeHtml(req.uin) + '</p>' +
+    '<p style="margin:4px 0;"><b>原因：</b>' + escapeHtml(req.reason || '（未填写）') + '</p>' +
+    '<p style="margin:4px 0;"><b>本人联系方式：</b>' + contactLabel + ' ' + escapeHtml(req.contactValue) + '</p>' +
+    '<p style="margin:4px 0;"><b>申请时间：</b>' + escapeHtml(created) + '</p>' +
+    '<p style="margin:18px 0 10px;">点击下方按钮打开审批页面，可直接选择「通过」或「拒绝」：</p>' +
+    '<p style="margin:12px 0;"><a href="' + escapeHtml(reviewUrl) + '" ' +
+    'style="display:inline-block;padding:10px 20px;background:#14b8a6;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">打开审批页面</a></p>' +
+    '<p style="margin:8px 0;font-size:12px;color:#64748b;word-break:break-all;">如果按钮无法打开，请复制此链接到浏览器：<br>' + escapeHtml(reviewUrl) + '</p>' +
+    '</div>';
+}
+
 function readJsonBody(req, res, cb) {
   let raw = '';
   let tooBig = false;
@@ -506,48 +722,6 @@ function clampInt(v, min, max) {
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
-function isValidTime(t) {
-  return typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
-}
-
-function timeToMinutes(t) {
-  const [h, m] = t.split(':').map(Number);
-  return h * 60 + m;
-}
-
-// ---------- 虚拟人数 ----------
-const FLOAT_INTERVAL = 10 * 60 * 1000;   // 浮动每 10 分钟变一次
-
-// 命中第一条规则；start > end 视为跨天
-function matchRule(rules, nowMin) {
-  for (const r of (rules || [])) {
-    const s = timeToMinutes(r.start);
-    const e = timeToMinutes(r.end);
-    if (s === e) continue;                       // 空区间忽略
-    const hit = s < e ? (nowMin >= s && nowMin < e) : (nowMin >= s || nowMin < e);
-    if (hit) return r;
-  }
-  return null;
-}
-
-// 每 10 分钟换一次的伪随机偏移，范围 [-float, +float]
-function virtualOffset(game, floatVal, nowMs) {
-  const f = clampInt(floatVal, 0, 999);
-  if (f <= 0) return 0;
-  const bucket = Math.floor(nowMs / FLOAT_INTERVAL);
-  const h = crypto.createHash('md5').update(game + ':' + bucket).digest();
-  const r = h.readUInt32BE(0) / 0xffffffff;      // 0~1
-  return Math.round((r * 2 - 1) * f);            // -f ~ +f
-}
-
-function virtualFor(game, nowMs) {
-  const rules = config.virtual[game] || [];
-  const nowMin = new Date(nowMs).getHours() * 60 + new Date(nowMs).getMinutes();
-  const rule = matchRule(rules, nowMin);
-  if (!rule) return 0;
-  return rule.value + virtualOffset(game, rule.float, nowMs);
-}
-
 // ---------- 计数 ----------
 function actualTotals() {
   let fire = 0, mini = 0;
@@ -560,9 +734,7 @@ function actualTotals() {
 
 function displayTotals(nowMs) {
   const a = actualTotals();
-  const fire = Math.max(0, Math.min(99999, a.fire + virtualFor('fire', nowMs)));
-  const mini = Math.max(0, Math.min(99999, a.mini + virtualFor('mini', nowMs)));
-  return { fire, mini, clients: a.clients };
+  return { fire: a.fire, mini: a.mini, clients: a.clients };
 }
 
 // ---------- 版本统计 / 10 分钟快照 ----------
@@ -892,8 +1064,7 @@ function handleRequest(req, res) {
   // 管理后台
   if (req.method === 'GET' && (p === '/admin' || p === '/admin/')) {
     if (!adminHtml) {
-  try { adminHtml = fs.readFileSync(ADMIN_FILE, 'utf8'); } catch (e) { adminHtml = ''; }
-  try { banHtml = fs.readFileSync(BAN_FILE, 'utf8'); } catch (e) { banHtml = ''; }
+      try { adminHtml = fs.readFileSync(ADMIN_FILE, 'utf8'); } catch (e) { adminHtml = ''; }
     }
     if (adminHtml) return sendHtml(res, 200, adminHtml);
     return sendHtml(res, 500, '<!DOCTYPE html><meta charset="utf-8"><h1>管理后台文件缺失</h1><p>index.html 未找到</p>');
@@ -903,12 +1074,164 @@ function handleRequest(req, res) {
     return res.end();
   }
 
+  // 旧子管理员禁用页已下线，统一走启动器申请 + 邮件审批
   if (req.method === 'GET' && (p === '/ban' || p === '/ban/')) {
-    if (!banHtml) {
-      try { banHtml = fs.readFileSync(BAN_FILE, 'utf8'); } catch (e) { banHtml = ''; }
+    res.writeHead(302, { Location: '/admin' });
+    return res.end();
+  }
+
+  if (req.method === 'GET' && (p === '/ban-review' || p === '/ban-review/')) {
+    if (!reviewHtml) {
+      try { reviewHtml = fs.readFileSync(REVIEW_FILE, 'utf8'); } catch (e) { reviewHtml = ''; }
     }
-    if (banHtml) return sendHtml(res, 200, banHtml);
-    return sendHtml(res, 500, '<!DOCTYPE html><meta charset="utf-8"><h1>禁用后台文件缺失</h1><p>ban.html 未找到</p>');
+    if (reviewHtml) return sendHtml(res, 200, reviewHtml);
+    return sendHtml(res, 500, '<!DOCTYPE html><meta charset="utf-8"><h1>审批页面文件缺失</h1><p>ban-review.html 未找到</p>');
+  }
+
+  // 启动器弹窗提交禁用/解禁申请（公开接口，邮件审批）
+  if (req.method === 'GET' && p === '/api/ban/request/info') {
+    const token = String(u.searchParams.get('token') || '').trim();
+    const r = findBanRequestByToken(token);
+    if (!r) return send(res, 404, { ok: false, error: '审批链接无效或已不存在' });
+    return send(res, 200, {
+      ok: true,
+      request: {
+        id: r.id,
+        type: r.type,
+        uin: r.uin,
+        reason: r.reason,
+        contactType: r.contactType,
+        contactValue: r.contactValue,
+        status: r.status,
+        createdAt: r.createdAt,
+        reviewedAt: r.reviewedAt
+      }
+    });
+  }
+
+  if (req.method === 'POST' && p === '/api/ban/request') {
+    const ip = clientIp(req);
+    if (!allowBanRequest(ip)) return send(res, 429, { ok: false, error: '提交过于频繁，请稍后再试' });
+    return readJsonBody(req, res, async (data) => {
+      try {
+        const type = data.type === 'unban' ? 'unban' : 'ban';
+        const uin = normalizeUin(data.uin);
+        if (!uin) return send(res, 400, { ok: false, error: 'QQ 号无效' });
+        const reason = String(data.reason || '').trim().slice(0, 200);
+        if (type === 'ban' && !reason) return send(res, 400, { ok: false, error: '请填写禁用原因' });
+        const contactType = data.contactType === 'phone' ? 'phone' : 'qq';
+        const contactValue = normalizeContactValue(contactType, data.contactValue);
+        if (!contactValue) {
+          return send(res, 400, { ok: false, error: contactType === 'phone' ? '请填写有效联系电话' : '请填写有效联系QQ' });
+        }
+
+        const pending = config.banRequests.find((r) => r.uin === uin && r.type === type && r.status === 'pending');
+        if (pending) {
+          return send(res, 409, { ok: false, error: type === 'ban' ? '该账号已有待审批的禁用申请' : '该账号已有待审批的解禁申请' });
+        }
+        const active = activeBlockEntries().some((e) => e.uin === uin);
+        if (type === 'ban') {
+          if (active) return send(res, 409, { ok: false, error: '该账号当前已被禁用，无需重复申请' });
+        } else {
+          if (!active) return send(res, 400, { ok: false, error: '该账号当前未被禁用' });
+          const orig = findLatestBanRequest(uin);
+          if (!orig) return send(res, 400, { ok: false, error: '未找到该账号的禁用申请记录，无法核对联系方式' });
+          if (orig.contactType !== contactType || orig.contactValue !== contactValue) {
+            return send(res, 400, { ok: false, error: '联系方式需与申请禁用时填写的一致' });
+          }
+        }
+
+        const baseUrl = requestBaseUrl(req);
+        const now = Date.now();
+        const reqEntry = normalizeBanRequest({
+          id: randomId(),
+          token: crypto.randomBytes(24).toString('hex'),
+          type: type,
+          uin: uin,
+          reason: reason,
+          contactType: contactType,
+          contactValue: contactValue,
+          status: 'pending',
+          createdAt: now,
+          baseUrl: baseUrl
+        });
+        if (!reqEntry) return send(res, 400, { ok: false, error: '申请内容无效' });
+        config.banRequests.push(reqEntry);
+        if (config.banRequests.length > MAX_BAN_REQUESTS) {
+          config.banRequests = config.banRequests.slice(-MAX_BAN_REQUESTS);
+        }
+        if (!saveConfig()) return send(res, 500, { ok: false, error: '保存申请失败' });
+
+        const subject = '【火影启动器】' + (type === 'ban' ? '禁用申请' : '解禁申请') + ' - QQ ' + uin;
+        const html = buildRequestEmailHtml(reqEntry, baseUrl);
+        const mailResult = await sendNotificationMail(subject, html);
+        if (!mailResult.ok) {
+          config.banRequests = config.banRequests.filter((r) => r.id !== reqEntry.id);
+          saveConfig();
+          return send(res, 502, { ok: false, error: '通知邮件发送失败：' + (mailResult.error || '未知错误') });
+        }
+        reqEntry.emailSent = true;
+        reqEntry.emailTo = mailResult.to || '';
+        reqEntry.emailError = '';
+        saveConfig();
+        audit('ban-request', {
+          id: reqEntry.id, uin: uin, type: type,
+          emailTo: mailResult.to, fallbackUsed: mailResult.fallbackUsed
+        }, req);
+        return send(res, 200, {
+          ok: true, id: reqEntry.id, type: type, uin: uin,
+          emailSent: true, emailTo: mailResult.to, fallbackUsed: mailResult.fallbackUsed
+        });
+      } catch (e) {
+        return send(res, 500, { ok: false, error: (e && e.message) || String(e) });
+      }
+    });
+  }
+
+  if (req.method === 'POST' && p === '/api/ban/request/decision') {
+    return readJsonBody(req, res, (data) => {
+      const token = String(data.token || '').trim();
+      const r = findBanRequestByToken(token);
+      if (!r) return send(res, 404, { ok: false, error: '审批链接无效或已不存在' });
+      if (r.status !== 'pending') {
+        return send(res, 409, { ok: false, error: '该申请已处理', status: r.status });
+      }
+      const decision = String(data.decision || '');
+      if (decision !== 'approve' && decision !== 'reject') {
+        return send(res, 400, { ok: false, error: '无效的审批操作' });
+      }
+      if (decision === 'approve') {
+        if (r.type === 'ban') {
+          const existing = config.blocklist.find((e) => e.uin === r.uin);
+          const result = upsertBlockEntry({
+            uin: r.uin,
+            reason: r.reason,
+            expiresAt: 0,
+            enabled: true,
+            purgeCredential: existing ? existing.purgeCredential === true : false
+          });
+          if (!result.ok) return send(res, 500, { ok: false, error: result.error || '保存封禁失败' });
+          addBanLog({
+            uin: r.uin, reason: r.reason, expiresAt: 0, duration: '永久',
+            action: 'ban', operatorType: 'admin', operatorName: '邮件审批'
+          });
+        } else {
+          const result = deleteBlockEntry(r.uin);
+          if (!result.ok) return send(res, 500, { ok: false, error: result.error || '保存解禁失败' });
+          addBanLog({
+            uin: r.uin, reason: r.reason || '', expiresAt: 0, duration: '解除',
+            action: 'unban', operatorType: 'admin', operatorName: '邮件审批'
+          });
+        }
+      }
+      r.status = decision === 'approve' ? 'approved' : 'rejected';
+      r.reviewedAt = Date.now();
+      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存审批结果失败' });
+      audit('ban-request-decision', { id: r.id, uin: r.uin, type: r.type, decision: decision }, req);
+      return send(res, 200, {
+        ok: true, status: r.status, uin: r.uin, type: r.type, reviewedAt: r.reviewedAt
+      });
+    });
   }
 
   if (req.method === 'GET' && p === '/health') {
@@ -1204,87 +1527,6 @@ function handleRequest(req, res) {
     });
   }
 
-  if (req.method === 'GET' && p === '/api/admin/subadmins') {
-    if (!requireAdmin(req, res)) return;
-    const list = config.subadmins.slice().sort((a, b) => a.createdAt - b.createdAt)
-      .map((s) => ({ id: s.id, name: s.name, enabled: s.enabled, createdAt: s.createdAt }));
-    return send(res, 200, { ok: true, subadmins: list });
-  }
-
-  if (req.method === 'POST' && p === '/api/admin/subadmins') {
-    if (!requireAdmin(req, res)) return;
-    return readJsonBody(req, res, (data) => {
-      const name = String(data.name || '').trim().slice(0, 40);
-      const password = String(data.password || '');
-      if (!name) return send(res, 400, { ok: false, error: '请填写备注名' });
-      if (password.length < 6) return send(res, 400, { ok: false, error: '密码至少 6 位' });
-      if (findSubadminByName(name)) return send(res, 409, { ok: false, error: '备注名已存在' });
-      if (config.subadmins.length >= MAX_SUBADMINS) return send(res, 400, { ok: false, error: '子管理员数量已达上限' });
-      const salt = crypto.randomBytes(16).toString('hex');
-      const now = Date.now();
-      const entry = {
-        id: randomId(),
-        name: name,
-        salt: salt,
-        hash: hashPassword(password, salt),
-        enabled: true,
-        createdAt: now,
-        updatedAt: now
-      };
-      config.subadmins.push(entry);
-      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
-      audit('subadmin-create', { id: entry.id, name: name }, req);
-      return send(res, 200, { ok: true, subadmin: { id: entry.id, name: entry.name, enabled: entry.enabled, createdAt: entry.createdAt } });
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/admin/subadmins/toggle') {
-    if (!requireAdmin(req, res)) return;
-    return readJsonBody(req, res, (data) => {
-      const entry = config.subadmins.find((s) => s.id === String(data.id || ''));
-      if (!entry) return send(res, 404, { ok: false, error: '子管理员不存在' });
-      entry.enabled = data.enabled !== false;
-      entry.updatedAt = Date.now();
-      if (!entry.enabled) {
-        for (const [token, sess] of subSessions) if (sess.id === entry.id) subSessions.delete(token);
-      }
-      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
-      audit('subadmin-toggle', { id: entry.id, enabled: entry.enabled }, req);
-      return send(res, 200, { ok: true });
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/admin/subadmins/password') {
-    if (!requireAdmin(req, res)) return;
-    return readJsonBody(req, res, (data) => {
-      const entry = config.subadmins.find((s) => s.id === String(data.id || ''));
-      if (!entry) return send(res, 404, { ok: false, error: '子管理员不存在' });
-      const password = String(data.password || '');
-      if (password.length < 6) return send(res, 400, { ok: false, error: '密码至少 6 位' });
-      entry.salt = crypto.randomBytes(16).toString('hex');
-      entry.hash = hashPassword(password, entry.salt);
-      entry.updatedAt = Date.now();
-      for (const [token, sess] of subSessions) if (sess.id === entry.id) subSessions.delete(token);
-      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
-      audit('subadmin-password', { id: entry.id }, req);
-      return send(res, 200, { ok: true });
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/admin/subadmins/delete') {
-    if (!requireAdmin(req, res)) return;
-    return readJsonBody(req, res, (data) => {
-      const id = String(data.id || '');
-      const before = config.subadmins.length;
-      config.subadmins = config.subadmins.filter((s) => s.id !== id);
-      const removed = config.subadmins.length !== before;
-      for (const [token, sess] of subSessions) if (sess.id === id) subSessions.delete(token);
-      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
-      audit('subadmin-delete', { id: id }, req);
-      return send(res, 200, { ok: true, removed: removed });
-    });
-  }
-
   if (req.method === 'GET' && p === '/api/admin/banlogs') {
     if (!requireAdmin(req, res)) return;
     const limit = Math.max(1, Math.min(1000, Number(u.searchParams.get('limit')) || 300));
@@ -1292,92 +1534,65 @@ function handleRequest(req, res) {
     return send(res, 200, { ok: true, logs: list });
   }
 
-  if (req.method === 'GET' && p === '/api/ban/session') {
-    const session = getSubSession(req);
-    return send(res, 200, {
-      ok: true,
-      authed: !!session,
-      name: session ? session.entry.name : ''
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/ban/login') {
-    const rateKey = 'ban:' + clientIp(req);
-    if (!loginAllowed(rateKey)) return send(res, 429, { ok: false, error: '尝试次数过多，请稍后再试' });
-    return readJsonBody(req, res, (data) => {
-      const sub = verifySubadmin(String(data.name || ''), String(data.password || ''));
-      if (!sub) {
-        loginFailed(rateKey);
-        audit('ban-login-fail', { name: String(data.name || '') }, req);
-        return send(res, 401, { ok: false, error: '备注名或密码错误' });
-      }
-      loginFails.delete(rateKey);
-      const token = crypto.randomBytes(32).toString('hex');
-      subSessions.set(token, { id: sub.id, name: sub.name, expiresAt: Date.now() + SUB_SESSION_TTL });
-      res.setHeader('Set-Cookie', subSessionCookie(token));
-      audit('ban-login', { id: sub.id, name: sub.name }, req);
-      return send(res, 200, { ok: true, name: sub.name });
-    });
-  }
-
-  if (req.method === 'POST' && p === '/api/ban/logout') {
-    const session = getSubSession(req);
-    if (session) subSessions.delete(session.token);
-    res.setHeader('Set-Cookie', 'hyol_ban=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
-    return send(res, 200, { ok: true });
-  }
-
-  if (req.method === 'POST' && p === '/api/ban/add') {
-    const session = requireSub(req, res);
-    if (!session) return;
-    return readJsonBody(req, res, (data) => {
-      const uin = normalizeUin(data.uin);
-      if (!uin) return send(res, 400, { ok: false, error: 'QQ 号无效' });
-      const rawDuration = String(data.duration || '');
-      const dayMap = { '1': 1, '3': 3, '7': 7, '30': 30 };
-      let expiresAt = 0;
-      let duration = '永久';
-      if (rawDuration && rawDuration !== 'permanent' && rawDuration !== '0') {
-        const days = dayMap[rawDuration];
-        if (!days) return send(res, 400, { ok: false, error: '禁用时长无效' });
-        expiresAt = Date.now() + days * 24 * 60 * 60 * 1000;
-        duration = days + '天';
-      }
-      const reason = String(data.reason || '').slice(0, 200);
-      const result = upsertBlockEntry({
-        uin: uin,
-        reason: reason,
-        expiresAt: expiresAt,
-        enabled: true,
-        purgeCredential: data.purgeCredential === true
-      });
-      if (!result.ok) return send(res, 400, { ok: false, error: result.error });
-      addBanLog({
-        uin: uin,
-        reason: reason,
-        expiresAt: expiresAt,
-        duration: duration,
-        action: 'ban',
-        operatorType: 'subadmin',
-        operatorId: session.entry.id,
-        operatorName: session.entry.name
-      });
-      audit('ban-add', { uin: uin, operator: session.entry.name }, req);
-      return send(res, 200, { ok: true, entry: result.entry, duration: duration });
-    });
-  }
-
-  if (req.method === 'GET' && p === '/api/admin/virtual') {
+  if (req.method === 'GET' && p === '/api/admin/banrequests') {
     if (!requireAdmin(req, res)) return;
-    return send(res, 200, { ok: true, virtual: config.virtual });
+    const limit = Math.max(1, Math.min(500, Number(u.searchParams.get('limit')) || 200));
+    const list = config.banRequests.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .slice(0, limit)
+      .map((r) => {
+        const copy = Object.assign({}, r);
+        delete copy.token;
+        return copy;
+      });
+    return send(res, 200, { ok: true, requests: list });
   }
 
-  if (req.method === 'POST' && p === '/api/admin/virtual') {
+  if (req.method === 'GET' && p === '/api/admin/mail') {
+    if (!requireAdmin(req, res)) return;
+    return send(res, 200, { ok: true, mail: publicMailConfig() });
+  }
+
+  if (req.method === 'POST' && p === '/api/admin/mail') {
     if (!requireAdmin(req, res)) return;
     return readJsonBody(req, res, (data) => {
-      const result = saveVirtualRules(data);
-      audit('virtual-save', { ok: result.ok }, req);
-      return send(res, result.ok ? 200 : 400, result);
+      const cur = config.mail || normalizeMailConfig({});
+      const next = normalizeMailConfig({
+        host: data.host !== undefined ? data.host : cur.host,
+        port: data.port !== undefined ? data.port : cur.port,
+        secure: data.secure !== undefined ? data.secure !== false : cur.secure,
+        username: data.username !== undefined ? data.username : cur.username,
+        password: data.password ? String(data.password) : (data.clearPassword ? '' : cur.password),
+        fromName: data.fromName !== undefined ? data.fromName : cur.fromName,
+        to: data.to !== undefined ? data.to : cur.to,
+        fallbackTo: data.fallbackTo !== undefined ? data.fallbackTo : cur.fallbackTo,
+        publicUrl: data.publicUrl !== undefined ? data.publicUrl : cur.publicUrl
+      });
+      config.mail = next;
+      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
+      audit('mail-save', { host: next.host, to: next.to, fallbackTo: next.fallbackTo }, req);
+      return send(res, 200, { ok: true, mail: publicMailConfig() });
+    });
+  }
+
+  if (req.method === 'POST' && p === '/api/admin/mail/test') {
+    if (!requireAdmin(req, res)) return;
+    return readJsonBody(req, res, async () => {
+      try {
+        const result = await sendNotificationMail(
+          '【火影启动器】SMTP 测试邮件',
+          '<div style="font-family:Microsoft YaHei,Arial,sans-serif;line-height:1.8;color:#1e293b;">' +
+          '<h2 style="color:#0f766e;">SMTP 配置测试成功</h2>' +
+          '<p>这是一封来自火影忍者启动器管理后台的测试邮件。</p>' +
+          '<p>禁用 / 解禁申请通知将发送到该邮箱，邮件内链接可直接审批。</p></div>'
+        );
+        if (!result.ok) return send(res, 502, { ok: false, error: result.error || '发送失败' });
+        audit('mail-test', { to: result.to, fallbackUsed: result.fallbackUsed }, req);
+        return send(res, 200, {
+          ok: true, to: result.to, fallbackUsed: result.fallbackUsed
+        });
+      } catch (e) {
+        return send(res, 500, { ok: false, error: (e && e.message) || String(e) });
+      }
     });
   }
 
@@ -1483,7 +1698,6 @@ setInterval(() => {
 function buildState() {
   const now = Date.now();
   const a = actualTotals();
-  const d = displayTotals(now);
   const port = actualPort || DEFAULT_PORT;
   return {
     running: !!server && !serverError,
@@ -1493,13 +1707,12 @@ function buildState() {
     dashboardUrl: 'http://127.0.0.1:' + port + '/',
     warning: '',
     clients: a.clients,
-    fire: { actual: a.fire, display: d.fire },
-    mini: { actual: a.mini, display: d.mini },
+    fire: { actual: a.fire, display: a.fire },
+    mini: { actual: a.mini, display: a.mini },
     versions: currentVersionCounts(),
     active10m: bucketSeen.size,
     historyCount: history.length,
     blocked: activeBlockEntries().length,
-    virtual: config.virtual,
     now: now
   };
 }
@@ -1600,48 +1813,6 @@ ipcMain.on('get-state', (event) => {
 });
 
 // 校验同一游戏内的时间段是否重叠（跨天按两段算）
-function validateRules(rules) {
-  const segs = [];
-  for (const r of (rules || [])) {
-    const s = timeToMinutes(r.start);
-    const e = timeToMinutes(r.end);
-    if (s === e) return '开始时间和结束时间不能相同（' + r.start + '）';
-    if (s < e) segs.push([[s, e]]);
-    else segs.push([[s, 1440], [0, e]]);
-  }
-  for (let i = 0; i < segs.length; i++) {
-    for (let j = i + 1; j < segs.length; j++) {
-      for (const a of segs[i]) {
-        for (const b of segs[j]) {
-          if (a[0] < b[1] && b[0] < a[1]) {
-            return '第 ' + (i + 1) + ' 条与第 ' + (j + 1) + ' 条时间段重叠';
-          }
-        }
-      }
-    }
-  }
-  return '';
-}
-
-function saveVirtualRules(payload) {
-  const next = normalizeConfig({ port: config.port, virtual: payload });
-
-  let err = validateRules(next.virtual.fire);
-  if (err) err = '火影忍者Online：' + err;
-  if (!err) {
-    const e2 = validateRules(next.virtual.mini);
-    if (e2) err = '4399小游戏：' + e2;
-  }
-  if (err) return { ok: false, error: err, state: buildState() };
-
-  config.virtual = next.virtual;
-  const ok = saveConfig();
-  pushState();
-  return { ok: ok, error: ok ? '' : '保存失败', state: buildState() };
-}
-
-ipcMain.handle('save-rules', (event, payload) => saveVirtualRules(payload));
-
 ipcMain.handle('restart-server', () => {
   startServer();
   return { ok: !serverError, state: buildState() };

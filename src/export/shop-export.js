@@ -294,6 +294,87 @@ function findSessionJsonl(userData, netlogPath) {
   return session[0] || files.sort(byNewest)[0];
 }
 
+// 没有 http jsonl（被清理/丢失）时的兜底：从 res-cache 元数据里找资源版本目录。
+// 优先 cfg-cache 里已经缓存过配置表的版本，其次按 Build 版本号从新到旧。
+function resolveFallbackBuildDirs(userData, relPaths) {
+  const dir = path.join(userData, 'res-cache');
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (e) { return []; }
+  const cfgKeys = new Set();
+  try {
+    for (const f of fs.readdirSync(cfgCacheDir(userData))) {
+      if (/\.bin$/i.test(f)) cfgKeys.add(f.replace(/\.bin$/i, ''));
+    }
+  } catch (e) { /* 没有配置缓存也不要紧 */ }
+  const map = new Map();
+  for (const f of files) {
+    if (!/\.json$/i.test(f)) continue;
+    const meta = readJsonSafe(path.join(dir, f), null);
+    if (!meta || typeof meta.build !== 'string' || !/^NarutoBeta/.test(meta.build)) continue;
+    const cur = map.get(meta.build) || { build: meta.build, latestAt: 0 };
+    cur.latestAt = Math.max(cur.latestAt, Number(meta.at) || 0);
+    map.set(meta.build, cur);
+  }
+  const rels = (relPaths && relPaths.length) ? relPaths : [
+    'config/bag/conf/CommonItemCFG.xml',
+    'config/archives/item1.pkg',
+    'config/archives/item2.pkg',
+    'config/archives/item3.pkg'
+  ];
+  for (const info of map.values()) {
+    info.cached = rels.some((rel) => cfgKeys.has(cacheKey(RES_BASE + info.build + '/' + rel)));
+  }
+  return [...map.values()]
+    .sort((a, b) => (Number(b.cached) - Number(a.cached)) ||
+      (buildRank(b.build) - buildRank(a.build)) ||
+      (b.latestAt - a.latestAt))
+    .map((x) => x.build)
+    .slice(0, 8);
+}
+
+// 从本地 res-cache 元数据补物品图标：客户端有时直接从 Flash 侧缓存取图，不经过本次抓包请求。
+async function loadLocalItemIcons(userData, idSet) {
+  const out = new Map();
+  const ids = new Set([...(idSet || [])].map(String));
+  if (!ids.size) return out;
+  const dir = path.join(userData, 'res-cache');
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (e) { return out; }
+  const cand = new Map();
+  for (const f of files) {
+    if (!/\.json$/i.test(f)) continue;
+    const meta = readJsonSafe(path.join(dir, f), null);
+    const pathname = meta && typeof meta.pathname === 'string' ? meta.pathname : '';
+    if (!pathname) continue;
+    const m = /\/assets\/bag\/item\/(\d+)\.(png|jpg|jpeg|gif|webp)$/i.exec(pathname);
+    if (!m || !ids.has(m[1])) continue;
+    const at = Number(meta.at) || 0;
+    const prev = cand.get(m[1]);
+    if (!prev || at >= prev.at) {
+      cand.set(m[1], {
+        key: f.replace(/\.json$/i, ''),
+        ext: m[2].toLowerCase(),
+        url: meta.url || '',
+        at: at
+      });
+    }
+  }
+  for (const [id, info] of cand) {
+    let buf = null;
+    try {
+      buf = fs.readFileSync(path.join(dir, info.key + '.bin'));
+    } catch (e) { /* 缺二进制文件就尝试补下载 */ }
+    if ((!buf || !buf.length) && info.url) {
+      try {
+        const got = await loadCached(userData, info.url, 6000);
+        if (got.buf && got.buf.length) buf = got.buf;
+      } catch (e) { /* ignore */ }
+    }
+    if (buf && buf.length) out.set(id, { buf: buf, ext: info.ext, url: info.url });
+  }
+  return out;
+}
+
 function httpsGetBuffer(url, referer, timeoutMs, depth) {
   const d = depth || 0;
   let req, response, redirected, finish, settled = false;
@@ -2555,8 +2636,11 @@ module.exports = {
   fmtTimeW,
   collectIcons,
   collectSkillIcons,
+  fillMissingSkillIcons,
   findSessionJsonl,
   resolveBuildDirs,
+  resolveFallbackBuildDirs,
+  loadLocalItemIcons,
   resolveDirHints,
   collectHeadNinjas,
   collectHoverSegments,

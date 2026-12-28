@@ -30,7 +30,10 @@ function initCapture(opts) {
     return;
   }
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const passedStamp = opts && opts.stamp ? String(opts.stamp) : '';
+  const stamp = passedStamp
+    ? passedStamp.replace(/[:.]/g, '-')
+    : new Date().toISOString().replace(/[:.]/g, '-');
   try {
     jsonlStream = fs.createWriteStream(path.join(captureDir, `http-${stamp}.jsonl`), { flags: 'a' });
   } catch (e) {

@@ -333,19 +333,19 @@
     <article class="card fire">
       <div class="card-label">
         <span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2s5 4.5 5 10a5 5 0 0 1-10 0c0-2.2 1-4 2.5-5.5C10 8 12 6 12 2Z"/><path d="M12 22a3 3 0 0 0 3-3c0-1.7-1.2-3-3-4.5-1.8 1.5-3 2.8-3 4.5a3 3 0 0 0 3 3Z"/></svg></span>
-        火影忍者Online · 显示
+        火影忍者Online · 在线
       </div>
       <div class="card-value"><span id="fireVal">0</span><small>人</small></div>
-      <div class="card-foot">实际在线 <b id="fireActual">0</b> 人</div>
+      <div class="card-foot">实时在线 <b id="fireActual">0</b> 人</div>
     </article>
 
     <article class="card mini">
       <div class="card-label">
         <span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M7 12h2"/><path d="M8 11v2"/><circle cx="16" cy="12" r="1"/><circle cx="18.5" cy="14.5" r="1"/></svg></span>
-        4399小游戏 · 显示
+        4399小游戏 · 在线
       </div>
       <div class="card-value"><span id="miniVal">0</span><small>人</small></div>
-      <div class="card-foot">实际在线 <b id="miniActual">0</b> 人</div>
+      <div class="card-foot">实时在线 <b id="miniActual">0</b> 人</div>
     </article>
 
     <article class="card versions">
@@ -500,9 +500,9 @@
 
     setText('clientsVal', o.clients);
     setText('activeVal', (o.active10m && o.active10m.clients) || 0);
-    setText('fireVal', o.fire.display);
+    setText('fireVal', o.fire.actual);
     setText('fireActual', o.fire.actual);
-    setText('miniVal', o.mini.display);
+    setText('miniVal', o.mini.actual);
     setText('miniActual', o.mini.actual);
 
     var vlist = sortVersions(o.versions);
@@ -569,8 +569,8 @@
         { text: fmtTime(r.ts, true), cls: '' },
         { text: String(r.uniqueClients == null ? '-' : r.uniqueClients), cls: 'num' },
         { text: String(r.clients == null ? '-' : r.clients), cls: 'num' },
-        { text: r.fire ? (r.fire.display + '/' + r.fire.actual) : '-', cls: 'num' },
-        { text: r.mini ? (r.mini.display + '/' + r.mini.actual) : '-', cls: 'num' },
+        { text: r.fire ? String(r.fire.actual) : '-', cls: 'num' },
+        { text: r.mini ? String(r.mini.actual) : '-', cls: 'num' },
         { text: ver, cls: 'ver-cell' }
       ];
       cells.forEach(function (c) {

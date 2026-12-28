@@ -324,6 +324,58 @@ function clearPartitionCaches(userData) {
   return { bytes: bytes, count: count };
 }
 
+// 一次抓包会话会产生 netlog-*.json 和 http-*.jsonl 两个文件（新版本共用同一个时间戳）。
+// 自动清理必须按「会话」成对保留；按文件数保留会只删掉 jsonl，导致导出取不到资源版本目录。
+const CAPTURE_PAIR_WINDOW_MS = 10 * 60 * 1000;
+function captureFileTime(name, fallback) {
+  const m = /^(?:netlog|http)-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.(?:json|jsonl)$/i.exec(name);
+  if (m) {
+    const iso = m[1].replace(/^(\d{4}-\d{2}-\d{2}T)(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, '$1$2:$3:$4.$5Z');
+    const t = Date.parse(iso);
+    if (!isNaN(t)) return t;
+  }
+  return fallback || 0;
+}
+
+function groupCaptureSessions(files) {
+  const items = files.map((f) => Object.assign({}, f, {
+    kind: /^netlog-/i.test(f.name) ? 'netlog' : 'http',
+    stamp: captureFileTime(f.name, f.mtime)
+  }));
+  const nets = items.filter((x) => x.kind === 'netlog');
+  const https = items.filter((x) => x.kind === 'http');
+  const pairs = [];
+  for (const n of nets) {
+    for (const h of https) {
+      const diff = Math.abs(n.stamp - h.stamp);
+      if (diff <= CAPTURE_PAIR_WINDOW_MS) pairs.push({ n: n, h: h, diff: diff });
+    }
+  }
+  pairs.sort((a, b) => a.diff - b.diff);
+  const usedN = new Set();
+  const usedH = new Set();
+  const sessions = [];
+  for (const p of pairs) {
+    if (usedN.has(p.n) || usedH.has(p.h)) continue;
+    usedN.add(p.n);
+    usedH.add(p.h);
+    sessions.push({
+      files: [p.n, p.h],
+      mtime: Math.max(p.n.mtime, p.h.mtime),
+      size: p.n.size + p.h.size
+    });
+  }
+  for (const x of items) {
+    if (x.kind === 'netlog' && !usedN.has(x)) {
+      sessions.push({ files: [x], mtime: x.mtime, size: x.size });
+    } else if (x.kind === 'http' && !usedH.has(x)) {
+      sessions.push({ files: [x], mtime: x.mtime, size: x.size });
+    }
+  }
+  sessions.sort((a, b) => b.mtime - a.mtime);
+  return sessions;
+}
+
 // 启动 / 退出时的自动裁剪。profile = 'standard' | 'aggressive'，也可直接传配置对象（测试用）
 async function trim(userData, profile) {
   const cfg = (profile && typeof profile === 'object') ? profile : TRIM_PROFILES[profile];
@@ -331,25 +383,27 @@ async function trim(userData, profile) {
   const items = {};
   let bytes = 0;
 
-  // ① 抓包：保留最新 N 份 + 天数 + 总量上限
+  // ① 抓包：按会话保留最新 N 份（netlog + http jsonl 一起保留/删除）+ 天数 + 总量上限
   try {
-    const files = listFiles(path.join(userData, 'captures'), CAPTURE_RE)
-      .sort((a, b) => b.mtime - a.mtime);
+    const files = listFiles(path.join(userData, 'captures'), CAPTURE_RE);
+    const sessions = groupCaptureSessions(files);
     const cutoff = Date.now() - cfg.captureDays * 24 * 60 * 60 * 1000;
     let kept = 0;
     let keptBytes = 0;
     let freedBytes = 0;
     let freedCount = 0;
-    for (const f of files) {
+    for (const s of sessions) {
       const overCount = kept >= cfg.captureKeep;
-      const overAge = f.mtime < cutoff;
+      const overAge = s.mtime < cutoff;
       const overSize = keptBytes > cfg.captureMaxMB * MB;
       if (overCount || overAge || overSize) {
-        if (forceRemove(f.path)) { freedBytes += f.size; freedCount++; }
+        for (const f of s.files) {
+          if (forceRemove(f.path)) { freedBytes += f.size; freedCount++; }
+        }
         continue;
       }
       kept++;
-      keptBytes += f.size;
+      keptBytes += s.size;
     }
     items.captures = { bytes: freedBytes, count: freedCount };
     bytes += freedBytes;

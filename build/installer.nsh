@@ -42,11 +42,12 @@
 
   naruto_keep_userdata:
 
-  ; ④ 数据目录指针：卸载时一并清掉（不论后面是否删除旁边的数据目录、是否静默卸载）。
-  ;    否则重装后还会指向旧的自定义目录（例如安装目录旁边的 NarutoOnlineLauncher-Data），
-  ;    用户会以为「默认目录被改了」。新装/重装一律从 %APPDATA%\naruto-online-launcher 开始。
-  DeleteRegKey HKCU "Software\NarutoOnlineLauncher"
-  Delete "$APPDATA\naruto-online-launcher\data-dir.json"
+  ; ④ 数据目录指针：只在用户真正卸载时清理；覆盖更新时 NSIS 会静默运行旧卸载器，
+  ;    这里必须跳过，否则更新后指针丢失，启动器会退回默认 %APPDATA% 目录。
+  ${ifNot} ${isUpdated}
+    DeleteRegKey HKCU "Software\NarutoOnlineLauncher"
+    Delete "$APPDATA\naruto-online-launcher\data-dir.json"
+  ${endif}
 
   ; ③ 「安装目录旁边」的数据目录（设置里可切过去）：单独问一次，默认保留。
   ;    注意它在 $INSTDIR 外面，所以升级/覆盖安装不会碰它；只有卸载时才问。

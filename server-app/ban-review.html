@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>禁用申请审批</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { min-height:100%; }
+  body {
+    font-family:'Microsoft YaHei', 'Segoe UI', sans-serif;
+    background:linear-gradient(160deg,#eef5fb 0%,#f6f9fc 100%);
+    color:#1e293b; font-size:13px; padding:20px;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .card {
+    width:min(440px, 100%); background:#fff; border:1px solid #e2ebf3;
+    border-radius:16px; padding:24px; box-shadow:0 12px 36px rgba(30,42,55,.08);
+  }
+  h1 { font-size:18px; margin-bottom:6px; }
+  .sub { color:#94a3b8; font-size:12px; line-height:1.6; margin-bottom:16px; }
+  .row { display:flex; gap:10px; padding:9px 0; border-bottom:1px dashed #eef3f8; }
+  .row:last-of-type { border-bottom:none; }
+  .k { width:86px; flex:0 0 86px; color:#64748b; }
+  .v { flex:1; color:#1e293b; word-break:break-all; white-space:pre-wrap; }
+  .status { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  .status.pending { background:#fef3c7; color:#b45309; }
+  .status.approved { background:#d1fae5; color:#0f766e; }
+  .status.rejected { background:#fee2e2; color:#b91c1c; }
+  .actions { display:flex; gap:10px; margin-top:18px; }
+  button {
+    flex:1; border:none; border-radius:9px; padding:11px; font-size:13px;
+    cursor:pointer; font-weight:600; font-family:inherit;
+  }
+  button:disabled { opacity:.55; cursor:default; }
+  .approve { background:linear-gradient(135deg,#14b8a6,#2dd4bf); color:#fff; }
+  .reject { background:#fee2e2; color:#b91c1c; }
+  .msg { margin-top:12px; min-height:20px; font-size:12.5px; color:#64748b; line-height:1.6; }
+  .msg.err { color:#b91c1c; }
+  .msg.ok { color:#0f766e; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<section class="card">
+  <h1 id="title">禁用申请审批</h1>
+  <div class="sub" id="sub">正在加载申请信息…</div>
+  <div id="detail" class="hidden">
+    <div class="row"><div class="k">申请类型</div><div class="v" id="vType">-</div></div>
+    <div class="row"><div class="k">QQ 账号</div><div class="v" id="vUin">-</div></div>
+    <div class="row"><div class="k">原因</div><div class="v" id="vReason">-</div></div>
+    <div class="row"><div class="k">联系方式</div><div class="v" id="vContact">-</div></div>
+    <div class="row"><div class="k">申请时间</div><div class="v" id="vCreated">-</div></div>
+    <div class="row"><div class="k">审批状态</div><div class="v"><span class="status pending" id="vStatus">待审批</span></div></div>
+    <div class="row hidden" id="reviewedRow"><div class="k">审批时间</div><div class="v" id="vReviewed">-</div></div>
+    <div class="actions" id="actions">
+      <button class="approve" id="btnApprove" type="button">通过</button>
+      <button class="reject" id="btnReject" type="button">拒绝</button>
+    </div>
+  </div>
+  <div class="msg" id="msg"></div>
+</section>
+<script>
+(function () {
+  'use strict';
+  const $ = function (id) { return document.getElementById(id); };
+  const token = new URLSearchParams(location.search).get('token') || '';
+  let current = null;
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function fmtTime(ts) {
+    if (!ts) return '-';
+    const d = new Date(Number(ts));
+    if (isNaN(d.getTime())) return '-';
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+      p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function setMsg(text, cls) {
+    $('msg').textContent = text || '';
+    $('msg').className = 'msg' + (cls ? ' ' + cls : '');
+  }
+  function statusLabel(s) {
+    if (s === 'approved') return '已通过';
+    if (s === 'rejected') return '已拒绝';
+    return '待审批';
+  }
+  function render(req) {
+    current = req;
+    $('detail').classList.remove('hidden');
+    $('vType').textContent = req.type === 'unban' ? '申请解禁' : '申请禁用';
+    $('vUin').textContent = req.uin || '-';
+    $('vReason').textContent = req.reason || '（未填写）';
+    $('vContact').textContent = (req.contactType === 'phone' ? '联系电话：' : '联系QQ：') + (req.contactValue || '-');
+    $('vCreated').textContent = fmtTime(req.createdAt);
+    const st = $('vStatus');
+    st.textContent = statusLabel(req.status);
+    st.className = 'status ' + (req.status || 'pending');
+    if (req.status === 'pending') {
+      $('actions').classList.remove('hidden');
+      $('reviewedRow').classList.add('hidden');
+      $('title').textContent = req.type === 'unban' ? '解禁申请审批' : '禁用申请审批';
+      $('sub').textContent = '请确认申请信息后选择「通过」或「拒绝」。';
+    } else {
+      $('actions').classList.add('hidden');
+      $('reviewedRow').classList.remove('hidden');
+      $('vReviewed').textContent = fmtTime(req.reviewedAt);
+      $('title').textContent = req.type === 'unban' ? '解禁申请审批' : '禁用申请审批';
+      $('sub').textContent = '该申请已处理：' + statusLabel(req.status);
+    }
+  }
+  function decide(decision) {
+    if (!current || current.status !== 'pending') return;
+    $('btnApprove').disabled = true;
+    $('btnReject').disabled = true;
+    setMsg(decision === 'approve' ? '正在通过…' : '正在拒绝…', '');
+    fetch('/api/ban/request/decision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: token, decision: decision })
+    }).then(function (r) { return r.json().catch(function () { return { ok: false, error: '响应解析失败' }; }); })
+      .then(function (data) {
+        if (!data || !data.ok) throw new Error((data && data.error) || '操作失败');
+        current.status = data.status;
+        current.reviewedAt = data.reviewedAt;
+        render(current);
+        setMsg(data.status === 'approved' ? '已通过，封禁状态已更新。' : '已拒绝该申请。', 'ok');
+      })
+      .catch(function (err) {
+        setMsg(err.message || '操作失败', 'err');
+        $('btnApprove').disabled = false;
+        $('btnReject').disabled = false;
+      });
+  }
+  $('btnApprove').addEventListener('click', function () { decide('approve'); });
+  $('btnReject').addEventListener('click', function () { decide('reject'); });
+
+  if (!token) {
+    $('sub').textContent = '审批链接缺少 token。';
+    setMsg('请从邮件中的链接打开本页面。', 'err');
+    return;
+  }
+  fetch('/api/ban/request/info?token=' + encodeURIComponent(token), { cache: 'no-store' })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, error: '响应解析失败' }; }); })
+    .then(function (data) {
+      if (!data || !data.ok || !data.request) throw new Error((data && data.error) || '申请不存在');
+      render(data.request);
+    })
+    .catch(function (err) {
+      $('sub').textContent = '无法加载申请信息';
+      setMsg(err.message || '审批链接无效或已不存在', 'err');
+    });
+})();
+</script>
+</body>
+</html>
