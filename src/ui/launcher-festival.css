@@ -1,0 +1,342 @@
+/* Midnight over the winter village: ice-blue glass, starlight and champagne gold. */
+#activityChoice[hidden] { display: none; }
+
+/* Activity is a full-width offer, not a miniature theme preview. */
+#sheet #activityChoice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 56px;
+  margin: 0 0 12px;
+  padding: 0 16px;
+  position: relative;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  color: #fff5d5;
+  background: linear-gradient(105deg, #112441 12%, #274a79 62%, #4c426e);
+  font: inherit;
+  cursor: pointer;
+  transition: filter .15s, border-color .15s;
+}
+#sheet #activityChoice:hover { filter: brightness(1.09); }
+body.wide #sheet #activityChoice::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  right: 24px;
+  width: min(54%, 392px);
+  height: 72px;
+  background: var(--fireworks) center / cover no-repeat;
+  transition: transform .4s;
+}
+body.wide #sheet #activityChoice:hover::before { transform: scale(1.06); }
+#sheet #activityChoice span {
+  flex: none;
+  padding-right: 12px;
+  border-right: 1px solid #f5d39175;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+}
+#sheet #activityChoice strong { font-size: 14px; }
+#sheet #activityChoice.active:not([hidden]) { border-color: #d7ac65; }
+#sheet #activityChoice.active::after {
+  content: '✓';
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #ffda94;
+  color: #25354b;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 700;
+}
+
+body[data-theme="newyear"] {
+  --menuBg: #fffdf8;
+  --accent: #325b92;
+  --accentSoft: #417dbe18;
+  --accentSoft2: #417dbe34;
+  --chip: #edf4fc;
+  --chipHover: #dae9f9;
+  --track: #cad9ec;
+  --mark: #c39143;
+}
+body[data-theme="newyear"] .titlebar {
+  position: relative;
+  color: #fff;
+  background: radial-gradient(ellipse at 75% 170%, #43699c, transparent 56%),
+    linear-gradient(112deg, #101e38, #233e67 65%, #172c50);
+  border-bottom: 1px solid #d9ba81;
+}
+body.wide[data-theme="newyear"] .titlebar::after { opacity: 1; }
+body[data-theme="newyear"] .titlebar::before {
+  content: ''; pointer-events: none; position: absolute; right: 15%; top: 9px;
+  height: 2px; width: 86px; border-radius: 100%;
+  background: linear-gradient(90deg,#fff8c6, #99deff99, transparent);
+  opacity: 0;
+}
+body[data-theme="newyear"] .tb-btn { color: #e2efff; }
+body[data-theme="newyear"] .tb-btn:not(.tb-close):hover { background: #ffffff1f; color: white; }
+body.wide[data-theme="newyear"] .tb-title::after {
+  content: '木叶迎新';
+  margin-left: 16px;
+  padding-left: 16px;
+  border-left: 1px solid #d8b2769c;
+  color: #ffe0a2;
+  font-size: 13px;
+  letter-spacing: 2px;
+  vertical-align: 1px;
+}
+body.wide[data-theme="newyear"] .tb-left::after {
+  content: 'HAPPY NEW YEAR';
+  color: #c7e5ff;
+  font: 600 10px/1 'Segoe UI',sans-serif;
+  letter-spacing: 2px;
+  margin-top: 2px;
+}
+
+body[data-theme="newyear"] #modern .hero h1 { color: #172c4a; }
+body[data-theme="newyear"] #modern .hero em { color: #91472b; }
+body[data-theme="newyear"] #modern .entry-help {
+  background: #fffaf0dd; color: #213758; border: 1px solid #c0a16e75;
+}
+body[data-theme="newyear"] #modern .launch {
+  color: #fff1cb;
+  background: linear-gradient(115deg, #112644, #2c5486 52%, #1d305b);
+  border: 1px solid #ce994c;
+  box-shadow:
+    inset 0 0 0 1px #ffe2a6, 0 2px 3px #11244120, 0 7px 16px #16284338;
+}
+body[data-theme="newyear"] #modern .launch::before {
+  content: '';
+  position: absolute; inset: 5px;
+  pointer-events: none;
+  border-radius: 2px;
+  border-inline: 1px solid #ffe4a99e;
+  background: linear-gradient(90deg,#ffe4a9,transparent 12%,transparent 88%,#ffe4a9)
+    top / 100% 1px no-repeat,
+    linear-gradient(90deg,#ffe4a9,transparent 12%,transparent 88%,#ffe4a9)
+    bottom / 100% 1px no-repeat;
+}
+body[data-theme="newyear"] #modern .launch svg { color: #ffda8b; }
+body[data-theme="newyear"] #modern .launch:focus-visible { outline: 2px solid #28466a; outline-offset: 3px; }
+
+body[data-theme="newyear"] #modern aside {
+  position: relative;
+  color: #f4f7ff;
+  background: radial-gradient(ellipse at 55% 69%, #395c92, transparent 44%),
+    linear-gradient(168deg, #101e38, #1b375e 56%, #102645 76%);
+  border-right-color: #b8995d;
+  --sub: #cdd9e8;
+  --secondary: #cdd9e8;
+  --muted: #cdd9e8;
+  --divider: rgba(255,255,255,.12);
+  --nav-hover: rgba(255,255,255,.07);
+  --chip: rgba(255,255,255,.10);
+}
+body[data-theme="newyear"] #modern .rail-scene {
+  opacity: 1;
+  -webkit-mask-image: linear-gradient(#000 93%, transparent);
+  position: relative;
+  overflow: hidden;
+}
+body:not(.wide)[data-theme="newyear"] .classic-scene::after,
+body[data-theme="newyear"] #modern .rail-scene::after {
+  content: ''; position: absolute; inset: 0;
+  opacity: 0;
+  background:
+    radial-gradient(circle at 12% 21%,white 1px,transparent 2px) 0 0 / 51px 72px,
+    radial-gradient(circle at 76% 73%,#d6edff 1px,transparent 1.6px) 0 0 / 81px 47px;
+}
+/* A short arrival sequence only, never an always-running particle layer. */
+@media (prefers-reduced-motion: no-preference) {
+  body[data-theme="newyear"] .titlebar::before { animation: midnight-streak 1.6s .25s ease-out; }
+  body:not(.wide)[data-theme="newyear"] .classic-scene::after,
+  body[data-theme="newyear"] #modern .rail-scene::after { animation: midnight-snow 4.5s ease-out; }
+}
+@keyframes midnight-streak {
+  from { opacity: 0; transform: translate(0,-8px) rotate(-13deg); }
+  30% { opacity: 1; }
+  to { opacity: 0; transform: translate(-180px,38px) rotate(-13deg); }
+}
+@keyframes midnight-snow {
+  from { opacity: 0; transform: translate(4px,-42px); }
+  30% { opacity: .84; }
+  to { opacity: 0; transform: translate(-5px,40px); }
+}
+body[data-theme="newyear"] #modern .nav-item[aria-current="page"]::after,
+body[data-theme="newyear"] #modern nav hr::before,
+body[data-theme="newyear"] #modern footer::after {
+  background-color: #ffda94;
+  background-image: none;
+  -webkit-mask: var(--motif) center / contain no-repeat;
+}
+body[data-theme="newyear"] #modern footer::after { background-color: #97713c; }
+body[data-theme="newyear"] #modern .bottom {
+  background: linear-gradient(transparent, #102645 18%);
+  margin-inline: -16px; padding-inline: 16px;
+}
+@media (max-width: 1020px), (max-height: 660px) {
+  body[data-theme="newyear"] #modern .bottom { margin-inline: -9px; padding-inline: 9px; }
+}
+body[data-theme="newyear"] #modern .nav-item { color: #dce7f5; }
+body[data-theme="newyear"] #modern .nav-item:hover {
+  color: #fff;
+  background: rgba(255,255,255,.07);
+}
+body[data-theme="newyear"] #modern .nav-item svg { color: #c8d8ed; }
+body[data-theme="newyear"] #modern .nav-item:hover svg { color: #ffe4ac; }
+body[data-theme="newyear"] #modern .nav-item[aria-current="page"],
+body[data-theme="newyear"] #modern .nav-item[aria-current="page"]:hover {
+  color: #ffe1a2;
+  background: linear-gradient(103deg,#f8ce8542,#7797c733);
+  box-shadow: inset 3px 0 #f6c979;
+}
+body[data-theme="newyear"] #modern .nav-item[aria-current="page"] svg {
+  color: #ffda94;
+}
+body[data-theme="newyear"] #modern #miniCount { color: #fff; }
+body[data-theme="newyear"] #modern .multi {
+  color: #ffe0a7;
+  border-color: rgba(255,218,146,.26);
+  background: rgba(255,255,255,.07);
+}
+body[data-theme="newyear"] #modern .multi svg { color: #ffc978; }
+body[data-theme="newyear"] #modern .multi:hover:not(:disabled) {
+  border-color: rgba(255,218,146,.45);
+  background: rgba(255,255,255,.13);
+}
+body[data-theme="newyear"] #modern footer {
+  color: #7c6144;
+  background: #fff9ef;
+  border-top-color: #ead6b6;
+}
+body[data-theme="newyear"] #modern footer button:hover:not(:disabled) {
+  background: #f6ead8;
+  color: #8a3029;
+}
+
+body[data-theme="newyear"] #modern .dashboard {
+  border-top: 2px solid #d6ac65;
+  background: linear-gradient(180deg,#fff9ed,transparent 66px),linear-gradient(0deg,#f4f9ff,transparent 50%);
+}
+body[data-theme="newyear"] #modern h2::before,
+body.wide[data-theme="newyear"] #sheet .sec-title::before {
+  flex: none; width: 20px; height: 20px; margin: 0;
+  transform: none; box-shadow: none;
+  background: #b9812f;
+  -webkit-mask: var(--motif) center / contain no-repeat;
+}
+body[data-theme="newyear"] #modern .zone-toggle {
+  background: linear-gradient(105deg, #fff5e4, #edf5ff);
+  box-shadow: inset 3px 0 0 #c98e46;
+}
+body[data-theme="newyear"] #modern .accounts .account { border-bottom-color: #eee0c9; }
+
+body.wide[data-theme="newyear"] #sheet .sheet-group { border-color: #e8d8bf; }
+body.wide[data-theme="newyear"] #sheet #settingSections button[aria-current] {
+  background: #223e61;
+  color: #ffedbe;
+  box-shadow: 0 2px 6px rgba(22,39,64,.2);
+}
+body.wide[data-theme="newyear"] #noticeBody .notice-item {
+  background: linear-gradient(100deg, #fff9ef, #fffefa);
+  border-color: #e8cca2;
+}
+
+body[data-theme="newyear"] #helpCard,
+body[data-theme="newyear"] #banCard,
+body[data-theme="newyear"] #accountEditor {
+  border-color: #dec395;
+  border-top: 3px solid #cc9042;
+  background: linear-gradient(#fff3de, #fffdf8 76px);
+  box-shadow: 0 18px 56px rgba(25,44,72,.22), 0 2px 8px rgba(25,44,72,.09);
+}
+body[data-theme="newyear"] #banSubmit,
+body[data-theme="newyear"] #accountEditor button[type="submit"] {
+  background-color: #aa2d29;
+  background-image: linear-gradient(135deg, #a82b29, #c24a2c);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 4px 12px rgba(130,44,28,.2);
+}
+body[data-theme="newyear"] #modern .mini h1 b { color: #28446d; }
+
+/* Lunar new year: lacquer, plum blossom and a lantern market at dusk. */
+#sheet #activityChoice[data-theme="spring"]:not([hidden]) {
+  background: linear-gradient(117deg,#751622,#b12e26 54%,#71202b);
+}
+#sheet #activityChoice[data-theme="spring"] { --offer-art: var(--lanterns); }
+body.wide #sheet #activityChoice[data-theme="spring"]::before {
+  width: 48%; height: 100%; background: var(--offer-art) right top / contain no-repeat;
+}
+body[data-theme="spring"] {
+  --chip: #fff1df; --chipHover: #ffe1bd; --track: #eed4b3;
+  --menuBg: #fffdf7; --mark: #a76c18;
+}
+body[data-theme="spring"] .titlebar {
+  background: linear-gradient(115deg,#721522,#bd3325 56%,#892027);
+  color: #fff9eb; border-bottom: 1px solid #efbb6b;
+}
+body[data-theme="spring"] .tb-btn { color: #fff0cd; }
+body[data-theme="spring"] .tb-btn:not(.tb-close):hover { background: #ffffff24; }
+body.wide[data-theme="spring"] .titlebar::after { filter: brightness(0) invert(1); }
+body.wide[data-theme="spring"] .tb-title::after {
+  content: '木叶灯市'; margin-left: 16px; padding-left: 16px; font-size: 14px;
+  color: #ffe4a6; border-left: 1px solid #eabe7d;
+}
+body[data-theme="spring"] #modern .hero {
+  background-image: linear-gradient(90deg,#fff2dded,#ffefda9c 30%, transparent 60%),var(--launcher-art, none);
+  background-position: center;
+}
+body[data-theme="spring"] #modern .hero h1 { color: #412126; }
+body[data-theme="spring"] #modern .hero em { color: #ac251e; }
+body[data-theme="spring"] #modern .launch {
+  background: linear-gradient(110deg,#951429,#ce3424 60%,#a81f1e);
+  color: #fff1c6; border: 1px solid #a54819;
+  box-shadow: inset 0 0 0 2px #f6cf85, 0 5px 13px #95272440;
+}
+body[data-theme="spring"] #modern .launch:hover { filter: brightness(1.09); }
+body[data-theme="spring"] #modern aside {
+  background: linear-gradient(163deg,#721823,#a52c29 54%,#661629 80%);
+  border-right-color: #dea65c; --secondary: #fff5de; --field-border: #ffdda478;
+  --sub: #ffe0bd; --muted: #ffdfb8; --chip: #ffedc21c; --nav-hover: #ffefcd1a;
+}
+body[data-theme="spring"] #modern #miniCount { color: #fff1c6; }
+body[data-theme="spring"] #modern [aria-current="page"] #miniCount { color: #761627; }
+body[data-theme="spring"] #modern .nav-item[aria-current="page"] {
+  background: linear-gradient(105deg,#ffdf9f,#fff1ce); color: #761627;
+  box-shadow: inset 3px 0 #ce8938;
+}
+body[data-theme="spring"] #modern nav hr::before {
+  background: #ffd181; -webkit-mask: var(--motif) center / contain no-repeat;
+}
+body[data-theme="spring"] #modern .multi {
+  color: #ffedbc; background: #ffddbb14; border-color: #ffdc9670;
+}
+body[data-theme="spring"] #modern .multi:hover:not(:disabled) { background: #ffddbb30; }
+body[data-theme="spring"] #modern .rail-scene {
+  opacity: 1; -webkit-mask-image: linear-gradient(#000 92%, transparent);
+}
+body[data-theme="spring"] #modern footer { background: #fff7ea; border-color: #edc88b; }
+body[data-theme="spring"] #modern .dashboard {
+  border-top: 2px solid #db9d49; background: linear-gradient(#fff3dc, #fffdf9 88px);
+}
+body[data-theme="spring"] #modern .zone-toggle {
+  background: #eaf5ef; color: #144c42; box-shadow: inset 3px 0 #216456;
+}
+body[data-theme="spring"] #modern h2::before,
+body.wide[data-theme="spring"] #sheet .sec-title::before {
+  flex: none; width: 20px; height: 20px; margin: 0; transform: none;
+  background: var(--motif) center / contain no-repeat; box-shadow: none;
+}
+body[data-theme="spring"] #sheet, body[data-theme="spring"] #banCard,
+body[data-theme="spring"] #helpCard, body[data-theme="spring"] #accountEditor {
+  border-color: #cf9b53; background: linear-gradient(#fff0d5, #fffdfa 112px);
+}
+body.wide[data-theme="spring"] #sheet #settingSections button[aria-current] {
+  background: #175c51; color: #fff7dd;
+}

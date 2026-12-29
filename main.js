@@ -18,6 +18,7 @@ const debugCenter = require('./src/core/debug-center');
 const urlTool = require('./src/core/url-tool');
 const maintenance = require('./src/core/maintenance');
 const shortcuts = require('./src/core/shortcuts');
+const accountUsage = require('./src/core/account-usage');
 const qqgameEntry = require('./src/core/qqgame-entry');
 const blocklist = require('./src/core/blocklist');
 
@@ -421,25 +422,44 @@ const DEFAULT_SETTINGS = {
 // bg/panel/... 供启动器 CSS 变量；winBg 供窗口 backgroundColor；
 // toolbarBg1/2 + toolbar* 供游戏窗口/4399 窗口工具栏（由 getThemeColors() 统一下发）
 const THEMES = {
+  spring: {
+    name: '新年 · 木叶灯市', event: true, bannerId: 'spring-01',
+    bg: 'linear-gradient(145deg,#ffefd8,#fffaf2 52%,#f5e2c9)',
+    winBg: '#fff5e7', panel: '#fffdf8', panelBorder: '#ebd6b5',
+    text: '#39262a', sub: '#785955', accent: '#b52629', accent2: '#cf4228',
+    accentText: '#fffaf1', hover: 'rgba(183,42,36,.09)', shadow: 'rgba(107,27,27,.16)',
+    toolbarBg1: '#fff8e9', toolbarBg2: '#ffe7ce', toolbarBorder: '#d29b58',
+    toolbarBtn: '#fffdf6', toolbarBtnBorder: '#e3bc91', toolbarSep: '#d6ae82'
+  },
+  newyear: {
+    name: '元旦 · 木叶迎新', event: true, bannerId: 'new-year-01',
+    bg: 'linear-gradient(145deg,#fff1db,#fffaf4 50%,#dfedfa)',
+    winBg: '#fff6ea', panel: 'rgba(255,253,249,0.97)',
+    panelBorder: '#e7d3b9', text: '#232f48', sub: '#695e62',
+    accent: '#b73430', accent2: '#bd5426', accentText: '#ffffff',
+    hover: 'rgba(185,52,43,0.09)', shadow: 'rgba(109,54,37,0.14)',
+    toolbarBg1: '#fff9ee', toolbarBg2: '#f6e5cd', toolbarBorder: '#c8944d',
+    toolbarBtn: '#fffdf8', toolbarBtnBorder: '#dcbd93', toolbarSep: '#d9bb90'
+  },
   mint: {
     name: '薄荷',
-    bg: 'linear-gradient(160deg,#d6f5ec 0%,#e6fbf4 100%)',
-    winBg: '#ddf3ea',
-    panel: 'rgba(255,255,255,0.88)',
-    panelBorder: 'rgba(13,148,136,0.20)',
-    text: '#1e2a37',
-    sub: '#7c8794',
-    accent: '#14b8a6',
-    accent2: '#5eead4',
+    bg: 'linear-gradient(155deg,#c8f0e4 0%,#dcf7ee 52%,#c2ecdf 100%)',
+    winBg: '#d2f0e6',
+    panel: 'rgba(255,255,255,0.82)',
+    panelBorder: 'rgba(16,152,137,0.22)',
+    text: '#1b2b29',
+    sub: '#6d827e',
+    accent: '#10a898',
+    accent2: '#5adbc9',
     accentText: '#ffffff',
-    hover: 'rgba(13,148,136,0.12)',
-    shadow: 'rgba(13,148,136,0.25)',
-    toolbarBg1: '#ffffff',
-    toolbarBg2: '#effcf8',
-    toolbarBorder: '#cfe9e3',
+    hover: 'rgba(16,168,152,0.12)',
+    shadow: 'rgba(16,140,126,0.18)',
+    toolbarBg1: '#f5fcfa',
+    toolbarBg2: '#e1f7f0',
+    toolbarBorder: '#c4e7de',
     toolbarBtn: '#ffffff',
-    toolbarBtnBorder: '#c4e2dc',
-    toolbarSep: '#d5e9e5'
+    toolbarBtnBorder: '#bbe0d5',
+    toolbarSep: '#cde8e1'
   },
   sky: {
     name: '天空',
@@ -626,7 +646,32 @@ const THEMES = {
 const THEME_ALIAS = { light: 'mint', blue: 'sky', orange: 'amber', dark: 'night' };
 function normalizeTheme(t) {
   t = THEME_ALIAS[t] || t;
-  return THEMES[t] ? t : 'mint';
+  return Object.prototype.hasOwnProperty.call(THEMES, t) ? t : 'mint';
+}
+
+// One persisted delivery key doubles as a receipt. A heartbeat must never
+// override a manual choice, even after the launcher restarts.
+function themeDelivery(key) {
+  const match = typeof key === 'string' && /^([a-z]+):([0-9]{1,16})$/.exec(key);
+  if (!match || !Number.isSafeInteger(Number(match[2]))) return null;
+  if (match[1] !== 'none' && !(THEMES[match[1]] && THEMES[match[1]].event)) return null;
+  return { theme: match[1] === 'none' ? '' : match[1], revision: Number(match[2]) };
+}
+function availableTheme() {
+  const delivery = themeDelivery(config.eventKey);
+  return delivery ? delivery.theme : '';
+}
+function regularTheme(value) {
+  const theme = normalizeTheme(value);
+  return THEMES[theme].event ? 'mint' : theme;
+}
+function receiveTheme(key) {
+  const next = themeDelivery(key);
+  const last = themeDelivery(config.eventKey);
+  if (!next || next.revision <= (last ? last.revision : 0)) return;
+  if (!THEMES[currentTheme].event) config.regularTheme = currentTheme;
+  config.eventKey = key;
+  changeTheme(next.theme || regularTheme(config.regularTheme));
 }
 
 // 抓包开关：必须在 app ready 之前判定（net-log 需提前设置命令行开关）
@@ -1618,7 +1663,8 @@ function addAccount(qq, password, windowName) {
     id: nextAccountId(),
     qq: qq,
     qqPwd: password || '',
-    windowName: windowName || ''
+    windowName: windowName || '',
+    launchAll: true
   };
   accounts.push(account);
   saveAccounts();
@@ -1630,17 +1676,21 @@ function removeAccount(accountId) {
   saveAccounts();
 }
 
-function updateAccount(accountId, qq, password, windowName) {
+function updateAccount(accountId, qq, password, windowName, launchAll) {
   const account = accounts.find((a) => String(a.id) === String(accountId));
   if (account) {
     if (qq && String(account.qq) !== String(qq)) {
       delete account.credential;
       delete account.credentials;
       account.lastZoneId = '';
+      delete account.launchCount;
+      delete account.roleName;
+      delete account.roleZone;
     }
     if (qq) account.qq = qq;
     if (password !== undefined) account.qqPwd = password;
     if (windowName !== undefined) account.windowName = windowName;
+    if (launchAll !== undefined) account.launchAll = !!launchAll;
     saveAccounts();
     return true;
   }
@@ -1730,13 +1780,37 @@ function pickAccountForZone(account, zoneId) {
 
 function accountLabelForZone(account, zoneId) {
   if (!account) return '窗口';
-  const base = account.windowName || account.qq;
+  const base = account.windowName || accountUsage.roleFor(account, zoneId) || account.qq;
   const cred = pickAccountCredential(account, zoneId);
   const zoneName = cred && (cred.zone_name || cred.zone_id);
   return zoneName ? (base + ' · ' + zoneName) : base;
 }
 
+function syncDisplayName(guest, data) {
+  const game = getGameWindowForGuest(guest);
+  if (isQuitting || accountsStorageLocked || !game || game.plain || !game.guests.includes(guest)) return;
+  if (accountUsage.fromPage(guest, accounts, data, roleHud.stop)) {
+    saveAccounts();
+    broadcastAccountsChanged();
+  }
+}
+ipcMain.on('game-role-display', (event, data) => syncDisplayName(event.sender, data));
+
+// Normal logins do not call the game's help panel. Read the visible player
+// label after the actual account and zone are known, regardless of capture mode.
+const roleHud = require('./src/core/role-hud').createMonitor({
+  onNavigate: accountUsage.beginNavigation,
+  onStop: guest => { if (roleReader) roleReader.stop(guest); },
+  current: (guest, account) => !isQuitting && !accountsStorageLocked && accounts.includes(account) &&
+    accountUsage.isCurrent(guest, account),
+  save: syncDisplayName,
+  warn: reason => log('[角色备注] ' + reason, 'WARN')
+});
+
 function broadcastAccountsChanged() {
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.webContents.send('accounts-changed');
+  }
   for (const gw of gameWindows) {
     try {
       if (gw && gw.win && !gw.win.isDestroyed()) gw.win.webContents.send('accounts-changed');
@@ -1834,6 +1908,7 @@ async function applyCredentialPurge() {
 
 // 进入 main.html?sServerID= 之后，从该窗口分区里抓 skey 存成账号凭证
 async function captureCredentialFromGuest(guest, url) {
+  const loginDocument = accountUsage.documentFor(guest);
   try {
     if (!guest || guest.isDestroyed()) return;
     const ses = guest.session;
@@ -1893,6 +1968,7 @@ async function captureCredentialFromGuest(guest, url) {
         }
       }
     } catch (e) { /* ignore */ }
+    if (guest.isDestroyed() || loginDocument !== accountUsage.documentFor(guest)) return;
     const zone = parseZoneFromUrl(url);
     const now = new Date().toISOString();
     const credential = {
@@ -1926,6 +2002,7 @@ async function captureCredentialFromGuest(guest, url) {
         qq: qqKey,
         qqPwd: '',
         windowName: '',
+        launchAll: true,
         autoSaved: true
       };
       accounts.push(account);
@@ -1933,6 +2010,11 @@ async function captureCredentialFromGuest(guest, url) {
     }
     account.credential = credential;
     account.lastZoneId = zoneKey;
+    const needsName = accountUsage.enter(guest, account);
+    if (needsName && !accountsStorageLocked && !account.windowName) {
+      if (process.platform === 'win32') roleHud.start(guest, account);
+      if (roleReader) roleReader.watchLogin(guest, account);
+    }
     delete account.credentials;
     // 同一 QQ 的其它区服共用最新 skey/cookies，避免旧区票据覆盖新会话；
     // 各自保留 login_url / zone_id / zone_name。
@@ -1951,13 +2033,18 @@ async function captureCredentialFromGuest(guest, url) {
 function attachCredentialCapture(guest) {
   if (!guest || guest.isDestroyed()) return;
   let lastUrl = '';
+  let lastDocument;
   const onUrl = (url) => {
-    if (!url || url === lastUrl) return;
+    const document = accountUsage.documentFor(guest);
+    if (!url || (url === lastUrl && document === lastDocument)) return;
     if (/^https:\/\/game\.huoying\.qq\.com\/main\.html/i.test(url) && /sServerID=\d+/i.test(url)) {
       lastUrl = url;
+      lastDocument = document;
       // 等 cookie 落盘后再抓
       setTimeout(() => {
-        if (guest && !guest.isDestroyed()) captureCredentialFromGuest(guest, url);
+        if (!guest.isDestroyed() && document === accountUsage.documentFor(guest) && url === lastUrl) {
+          captureCredentialFromGuest(guest, url);
+        }
       }, 1500);
     }
   };
@@ -2171,6 +2258,9 @@ function loadConfig() {
       const data = fs.readFileSync(CONFIG_FILE, 'utf8');
       config = JSON.parse(data);
       currentTheme = normalizeTheme(config.theme);
+      if (THEMES[currentTheme].event && currentTheme !== availableTheme()) {
+        currentTheme = regularTheme(config.regularTheme);
+      }
       currentSpeedRate = normalizeSpeedChoice(config.lastSpeed);
       config.lastSpeed = currentSpeedRate;
       if (config.diskCache === undefined) config.diskCache = true;
@@ -2683,9 +2773,29 @@ function isLightHex(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 150;
 }
 
+function changeTheme(theme) {
+  currentTheme = theme;
+  saveConfig();
+  log('主题已切换为: ' + theme);
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.webContents.send('theme-changed', theme, availableTheme());
+    try { launcherWindow.webContents.invalidate(); } catch (e) {}
+  }
+  const themeColors = getThemeColors();
+  gameWindows.forEach(gw => {
+    if (gw && gw.win && !gw.win.isDestroyed()) gw.win.webContents.send('theme-update', themeColors);
+  });
+  const uiTheme = getUiTheme();
+  if (aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()) {
+    try { aoyiManagerWindow.webContents.send('aoyi-theme', uiTheme); } catch (e) {}
+  }
+  try { debugCenter.refreshTheme(uiTheme); } catch (e) {}
+}
 function getThemeColors() {
   const t = THEMES[currentTheme] || THEMES.mint;
   return {
+    newyear: currentTheme === 'newyear',
+    spring: currentTheme === 'spring',
     bg1: t.toolbarBg1,
     bg2: t.toolbarBg2,
     border: t.toolbarBorder,
@@ -2775,7 +2885,7 @@ function applyUiScaleToWindow(win, baseW, baseH) {
     const maxH = Math.max(1, d.workAreaSize.height - 40);
     const maxW = Math.max(1, d.workAreaSize.width - 40);
     effective = Math.min(scale, maxH / baseH, maxW / baseW);
-    effective = Math.max(1, Math.floor(effective * 20) / 20);
+    effective = Math.max(win === launcherWindow ? 0.25 : 1, Math.floor(effective * 20) / 20);
   } catch (e) {
     effective = scale;
   }
@@ -3575,6 +3685,7 @@ app.commandLine.appendSwitch('disk-cache-size', '1073741824');
 // 流量抓包：net-log 记录网络栈全量事件（含 socket 层）
 // 两种抓包模式（stats / full）都需要它，所以这里是共用部分
 let CAPTURE_FILE_STAMP = '';
+let roleReader = null;
 if (CAPTURE_MODE !== 'off') {
   const capDir = path.join(app.getPath('userData'), 'captures');
   try {
@@ -3584,18 +3695,166 @@ if (CAPTURE_MODE !== 'off') {
   }
   const capStamp = new Date().toISOString().replace(/[:.]/g, '-');
   CAPTURE_FILE_STAMP = capStamp;
-  app.commandLine.appendSwitch('log-net-log', path.join(capDir, `netlog-${capStamp}.json`));
+  const captureFile = path.join(capDir, `netlog-${capStamp}.json`);
+  app.commandLine.appendSwitch('log-net-log', captureFile);
+  roleReader = require('./src/export/role-reader').createRoleReader(captureFile,
+    (info, guest) => syncDisplayName(guest, info));
   // IncludeSocketBytes 才能记录 socket 上实际收发的原始字节（原始 TCP 协议必需）
   app.commandLine.appendSwitch('net-log-capture-mode', 'IncludeSocketBytes');
 }
 
+function applyLauncherSize(modern) {
+  launcherWindow.__modern = modern;
+  applyUiScaleToWindow(launcherWindow, modern ? 1120 : 360, modern ? 724 : 640);
+}
+
+function isLauncher(event) {
+  return launcherWindow && !launcherWindow.isDestroyed() && event.sender === launcherWindow.webContents;
+}
+
+ipcMain.on('launcher-layout', (event, layout) => {
+  if (!isLauncher(event) || !['modern', 'classic', 'fallback'].includes(layout)) return;
+  applyLauncherSize(layout === 'modern');
+  if (layout !== 'fallback') {
+    config.launcherLayout = layout;
+    saveConfig();
+  }
+});
+
+// Only IDs from the installed catalogue can select local artwork.
+const launcherGallery = require(path.join(__dirname, 'images', 'banners.json'));
+const launcherBanners = new Map(launcherGallery.items.map(item => [item.id, item.file]));
+const regularBanners = new Set(launcherGallery.items.filter(item => !item.eventId).map(item => item.id));
+ipcMain.handle('launcher-mini-art', async event => {
+  if (!isLauncher(event)) return '';
+  const image = await fs.promises.readFile(path.join(__dirname, 'images', 'mini-arcade-v1.png'));
+  return 'data:image/png;base64,' + image.toString('base64');
+});
+ipcMain.handle('launcher-banner', async (event, requested, skipped = []) => {
+  if (!isLauncher(event)) return null;
+  if (requested && !launcherBanners.has(requested)) return null;
+  const active = THEMES[currentTheme].bannerId;
+  const candidates = requested ? [requested] : new Set([active, config.bannerId, launcherGallery.defaultId, ...regularBanners]);
+  for (const id of candidates) {
+    if (id !== active && !regularBanners.has(id)) continue;
+    if (!launcherBanners.has(id) || skipped.includes(id)) continue;
+    try {
+      const image = await fs.promises.readFile(path.join(__dirname, 'images', launcherBanners.get(id)));
+      return { id, url: 'data:image/png;base64,' + image.toString('base64') };
+    } catch (err) { log('主图不可用: ' + id, 'WARN'); }
+  }
+  return null;
+});
+ipcMain.on('launcher-banner-ready', (event, id) => {
+  if (!isLauncher(event) || THEMES[currentTheme].event || !regularBanners.has(id) || config.bannerId === id) return;
+  config.bannerId = id;
+  saveConfig();
+});
+
+function maskedLauncherQQ(value) {
+  const text = String(value);
+  const head = Math.min(3, Math.max(1, Math.floor((text.length - 2) / 2)));
+  const tail = Math.min(4, Math.max(1, text.length - head - 2));
+  return text.length < 3 ? '**' : text.slice(0, head) + '**' + text.slice(-tail);
+}
+
+ipcMain.handle('launcher-accounts', event => {
+  if (!isLauncher(event)) return [];
+  const visible = accounts.filter(a => a.qq);
+  const common = accountUsage.favorites(visible);
+  return visible.map(a => {
+    const zone = getAccountZones(a).find(z => String(z.zone_id) === String(a.lastZoneId));
+    return {
+      id: a.id,
+      name: a.windowName || '',
+      roleName: accountUsage.roleFor(a, a.lastZoneId),
+      commonRank: common.indexOf(a),
+      maskedQQ: maskedLauncherQQ(a.qq),
+      zoneId: String(a.lastZoneId || ''),
+      zone: (zone && zone.zone_name) || a.lastZoneId || '未选择区服',
+      selected: a.launchAll !== false
+    };
+  });
+});
+
+ipcMain.handle('launcher-save-account', (event, data) => {
+  if (!isLauncher(event) || accountsStorageLocked) return '账号存储不可用，暂时无法保存';
+  const { id, qq, windowName, password } = data;
+  const existing = id === null ? null : accounts.find(item => item.id === id);
+  if (id !== null && !existing) return '账号已不存在，请重新打开列表';
+  if ((!existing || qq) && !/^(\d{5,12}|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(qq)) return '请输入正确的 QQ 号或邮箱';
+  if (existing) {
+    const changed = qq && qq !== String(existing.qq);
+    updateAccount(id, qq || undefined, password || (changed ? '' : undefined), windowName);
+  } else {
+    addAccount(qq, password, windowName);
+  }
+  broadcastAccountsChanged();
+  return '';
+});
+
+ipcMain.handle('launcher-manage', async (event, action, id, enabled) => {
+  if (!isLauncher(event) || accountsStorageLocked) return false;
+  const a = accounts.find(item => item.id === id);
+  if (action === 'select' && typeof enabled === 'boolean') {
+    if (id !== null && !a) return false;
+    for (const item of accounts) {
+      if (item.qq && (id === null || item === a)) item.launchAll = enabled;
+    }
+    saveAccounts();
+  } else if (action === 'remove' && a) {
+    const result = await dialog.showMessageBox(launcherWindow, {
+      type: 'warning', buttons: ['取消', '删除'], cancelId: 0, defaultId: 0,
+      message: '确定删除账号「' + accountLabelForZone(a, a.lastZoneId) + '」？'
+    });
+    if (result.response !== 1) return true;
+    if (accountsStorageLocked || !accounts.includes(a)) return false;
+    removeAccount(id);
+  } else if (action === 'move' && a && a.qq) {
+    const target = accounts.findIndex(item => item.qq && item.id === enabled);
+    if (target < 0 || accounts[target] === a) return false;
+    accounts.splice(accounts.indexOf(a), 1);
+    accounts.splice(target, 0, a);
+    saveAccounts();
+  } else return false;
+  broadcastAccountsChanged();
+  return true;
+});
+
+ipcMain.on('launcher-account-action', (event, action, id) => {
+  if (!isLauncher(event) || !['enter', 'multi'].includes(action)) return;
+  if (action === 'enter' && !accounts.some(a => a.id === id && a.qq)) return;
+  const win = createGameWindow('https://huoying.qq.com/', '火影忍者Online', null, {
+    launcherId: 'huoying', homeAction: { action, id }
+  });
+  if (win) launcherWindow.hide();
+});
+
 function createLauncherWindow() {
   const T = THEMES[currentTheme] || THEMES.mint;
+  let festivalCss = '';
+  try { festivalCss = fs.readFileSync(path.join(__dirname, 'src/ui/launcher-festival.css'), 'utf8'); }
+  catch (err) { log('活动主题样式不可用: ' + err.message, 'WARN'); }
+  let classicCss = '';
+  try { classicCss = fs.readFileSync(path.join(__dirname, 'src/ui/launcher-classic.css'), 'utf8'); }
+  catch (err) { log('经典版样式不可用: ' + err.message, 'WARN'); }
 
   const { nativeImage } = require('electron');
 
-  const baseWidth = 360;
-  const baseHeight = 640;
+  let modernAssets = null;
+  try {
+    const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
+    modernAssets = {
+      css: read('src/ui/launcher-modern.css'),
+      icons: read('ui-preview/lucide.js'),
+      script: read('src/ui/launcher-ornaments.js') + '\n' + read('src/ui/launcher-modern.js')
+    };
+  } catch (err) {
+    log('新版界面资源不可用，使用经典版: ' + err.message, 'WARN');
+  }
+  const modern = !!modernAssets && config.launcherLayout !== 'classic';
+  const baseWidth = modern ? 1120 : 360;
+  const baseHeight = modern ? 724 : 640;
 
   const uiScale = getUiScale();
   const scaledWidth = Math.round(baseWidth * uiScale);
@@ -3616,6 +3875,7 @@ function createLauncherWindow() {
   }
 
   launcherWindow = new BrowserWindow({
+    show: false,
     width: scaledWidth,
     height: scaledHeight,
     title: '火影忍者启动器',
@@ -3633,7 +3893,7 @@ function createLauncherWindow() {
   });
 
   launcherWindow.setMenu(null);
-  applyUiScaleToWindow(launcherWindow, baseWidth, baseHeight);
+  applyLauncherSize(modern);
 
   const launcherHtml = `<!DOCTYPE html>
 <html>
@@ -3661,21 +3921,21 @@ function createLauncherWindow() {
     color-scheme: ${isLightHex(T.text) ? 'dark' : 'light'};
     --hover: ${T.hover};
     --shadow: ${T.shadow};
-    /* Liquid Glass 材质变量：亮色主题是白玻璃，暗色主题是半透明深色玻璃，保证文字/控件在两种主题下都清晰 */
-    --glass: ${isLightHex(T.text) ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.58)'};
-    --glassStrong: ${isLightHex(T.text) ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.82)'};
-    --glassBorder: ${isLightHex(T.text) ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.78)'};
-    --glassHi: ${isLightHex(T.text) ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.85)'};
-    --glassShadow: ${isLightHex(T.text) ? 'rgba(0,0,0,0.42)' : 'rgba(31,41,55,0.08)'};
-    --sheet: ${isLightHex(T.text) ? 'rgba(20,26,36,0.82)' : 'rgba(255,255,255,0.72)'};
-    --sheetShadow: ${isLightHex(T.text) ? 'rgba(0,0,0,0.55)' : 'rgba(15,23,42,0.16)'};
-    --mask: ${isLightHex(T.text) ? 'rgba(0,0,0,0.5)' : 'rgba(15,23,42,0.24)'};
-    --chip: ${isLightHex(T.text) ? 'rgba(255,255,255,0.10)' : 'rgba(120,120,128,0.12)'};
-    --chipHover: ${isLightHex(T.text) ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.22)'};
-    --track: ${isLightHex(T.text) ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.2)'};
-    --glow1: ${isLightHex(T.text) ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.72)'};
-    --glow2: ${isLightHex(T.text) ? 'rgba(56,189,248,0.10)' : 'rgba(125,211,252,0.22)'};
-    --glow3: ${isLightHex(T.text) ? 'rgba(139,92,246,0.10)' : 'rgba(196,181,253,0.22)'};
+    /* iOS Glass 材质变量：亮色主题为低饱和半透明玻璃，暗色主题为轻透深色玻璃 */
+    --glass: ${isLightHex(T.text) ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.68)'};
+    --glassStrong: ${isLightHex(T.text) ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.86)'};
+    --glassBorder: ${isLightHex(T.text) ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.82)'};
+    --glassHi: ${isLightHex(T.text) ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.92)'};
+    --glassShadow: ${isLightHex(T.text) ? 'rgba(0,0,0,0.36)' : 'rgba(52,89,83,0.10)'};
+    --sheet: ${isLightHex(T.text) ? 'rgba(22,28,35,0.94)' : 'rgba(250,253,252,0.94)'};
+    --sheetShadow: ${isLightHex(T.text) ? 'rgba(0,0,0,0.50)' : 'rgba(36,66,61,0.16)'};
+    --mask: ${isLightHex(T.text) ? 'rgba(0,0,0,0.45)' : 'rgba(25,45,42,0.16)'};
+    --chip: ${isLightHex(T.text) ? 'rgba(255,255,255,0.09)' : 'rgba(84,116,110,0.08)'};
+    --chipHover: ${isLightHex(T.text) ? 'rgba(255,255,255,0.15)' : 'rgba(84,116,110,0.14)'};
+    --track: ${isLightHex(T.text) ? 'rgba(255,255,255,0.16)' : 'rgba(84,116,110,0.14)'};
+    --glow1: ${isLightHex(T.text) ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.78)'};
+    --glow2: ${isLightHex(T.text) ? 'rgba(120,200,185,0.10)' : 'rgba(166,218,207,0.28)'};
+    --glow3: ${isLightHex(T.text) ? 'rgba(150,190,220,0.09)' : 'rgba(190,225,232,0.24)'};
   }
   html, body { height:100%; overflow:hidden; }
   body {
@@ -3780,7 +4040,6 @@ function createLauncherWindow() {
     max-height:90vh;
     display:flex; flex-direction:column;
     background:var(--panel);
-    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
     border-top-left-radius:20px; border-top-right-radius:20px;
     padding:14px 16px 18px;
     box-shadow:0 -8px 30px rgba(0,0,0,.20);
@@ -3835,6 +4094,7 @@ function createLauncherWindow() {
   .theme-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
   .theme-card {
     height:46px; border-radius:12px; cursor:pointer; position:relative;
+    padding:0; font:inherit;
     border:2px solid transparent; transition:border-color .18s, box-shadow .18s;
   }
   .theme-card.active { border-color:var(--accent); box-shadow:0 0 0 3px var(--shadow); }
@@ -4000,6 +4260,19 @@ function createLauncherWindow() {
   .notice-item:first-child { padding-top:0; }
   .notice-item:last-child { border-bottom:none; padding-bottom:0; }
   .notice-title { font-size:13px; font-weight:700; color:var(--text); }
+  .news-type {
+    display:inline-block; vertical-align:middle; margin-right:8px; padding:2px 7px;
+    font-size:12px; font-weight:600; line-height:1.6; border-radius:4px;
+    white-space:nowrap; background:var(--accentSoft); color:var(--text);
+  }
+  .news-type.update { background:#e5efff; color:#265ba6 }
+  .news-type.event { background:#ffeedc; color:#9a450c }
+  .news-type.guide { background:#def5ea; color:#13664e }
+  .news-type.other { background:var(--chip); color:var(--sub) }
+  body.wide .news-type.type-notice { color:var(--ink) }
+  body.wide.dark-news .news-type.update { background:#213953; color:#a5ceff }
+  body.wide.dark-news .news-type.event { background:#492e1c; color:#ffbf8e }
+  body.wide.dark-news .news-type.guide { background:#163e34; color:#91e9ce }
   .notice-time { font-size:11px; color:var(--sub); margin-top:3px; }
   .notice-content { margin-top:7px; font-size:12.5px; line-height:1.7; color:var(--text); white-space:pre-wrap; word-break:break-word; }
 
@@ -4033,86 +4306,95 @@ function createLauncherWindow() {
   .ban-msg.ok { color:#0f766e; }
   .ban-msg.err { color:#b91c1c; }
 
-  /* ================= Liquid Glass 视觉（简洁 / 通透 / 柔和） ================= */
+  /* ================= iOS Glass 视觉（低饱和薄荷 / 轻盈 / 零后期） ================= */
   html, body {
     font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
     -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
   }
   body {
     background:
-      radial-gradient(120% 80% at 6% -12%, var(--glow1) 0%, transparent 58%),
-      radial-gradient(90% 64% at 102% 12%, var(--glow2) 0%, transparent 62%),
-      radial-gradient(86% 62% at 46% 112%, var(--glow3) 0%, transparent 62%),
+      radial-gradient(120% 78% at 4% -12%, var(--glow1) 0%, transparent 60%),
+      radial-gradient(86% 60% at 102% 10%, var(--glow2) 0%, transparent 62%),
+      radial-gradient(92% 64% at 46% 112%, var(--glow3) 0%, transparent 64%),
       var(--bg);
   }
   .titlebar { height:46px; flex-basis:46px; padding:0 10px 0 16px; background:transparent; }
   .tb-left { gap:10px; }
-  .tb-logo { border-radius:9px; box-shadow:0 2px 8px rgba(15,23,42,.14); }
+  .tb-logo { width:26px; height:26px; border-radius:8px; box-shadow:0 3px 9px rgba(45,82,76,.15), 0 0 0 1px rgba(255,255,255,.55) inset; }
   .tb-title { font-size:14px; font-weight:650; letter-spacing:.2px; }
-  .tb-btn { width:32px; height:32px; border-radius:50%; font-size:12.5px; transition:background .18s, color .18s, transform .18s; }
-  .tb-btn:hover { background:var(--glass); color:var(--text); transform:scale(1.04); }
+  .tb-btn { width:32px; height:32px; border-radius:50%; font-size:12.5px; transition:background .16s ease, color .16s ease, transform .16s ease; }
+  .tb-btn:hover { background:var(--glass); color:var(--text); transform:scale(1.03); }
   .tb-close:hover { background:#ff5f57; color:#fff; }
   .content { padding:8px 16px 4px; gap:18px; }
   .game-list { gap:14px; }
   .game-card {
-    padding:18px; gap:14px; border-radius:24px;
-    background:var(--glass);
-    -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%);
+    position:relative; padding:18px; gap:14px; border-radius:24px;
+    background:linear-gradient(150deg, var(--glassStrong), var(--glass));
     border:1px solid var(--glassBorder);
-    box-shadow:0 10px 30px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
-    transition:transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s, background .22s;
+    box-shadow:0 10px 28px var(--glassShadow), 0 1px 0 var(--glassHi) inset, 0 -1px 0 rgba(80,118,110,.05) inset;
+    transition:transform .2s cubic-bezier(.22,.8,.28,1), box-shadow .2s ease, border-color .2s ease;
   }
   .game-card:hover {
-    transform:translateY(-2px) scale(1.008);
-    background:var(--glassStrong);
-    box-shadow:0 16px 38px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    transform:translateY(-2px);
+    border-color:var(--glassHi);
+    box-shadow:0 14px 34px var(--glassShadow), 0 1px 0 var(--glassHi) inset, 0 -1px 0 rgba(80,118,110,.05) inset;
   }
-  .game-card:active { transform:scale(.988); }
+  .game-card:active { transform:scale(.99); }
   .gc-emoji {
-    width:48px; height:48px; flex-basis:48px; border-radius:15px; font-size:24px;
-    background:linear-gradient(160deg, var(--glassStrong), var(--glass));
-    box-shadow:0 4px 12px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    width:50px; height:50px; flex-basis:50px; border-radius:16px; font-size:25px;
+    background:linear-gradient(155deg, var(--glassStrong), var(--glass));
+    box-shadow:0 4px 12px var(--glassShadow), 0 1px 0 var(--glassHi) inset, 0 0 0 1px rgba(255,255,255,.28) inset;
   }
-  .gc-title { font-size:15.5px; font-weight:650; letter-spacing:.1px; }
-  .gc-sub { font-size:11.5px; margin-top:3px; }
+  .gc-title { font-size:15.5px; font-weight:650; letter-spacing:.1px; color:var(--text); }
+  .gc-sub { font-size:11.5px; margin-top:3px; color:var(--sub); opacity:.92; }
   .gc-online {
-    padding:4px 10px; background:var(--glass);
+    padding:4px 10px; border-radius:999px;
+    background:var(--glass);
     border:1px solid var(--glassBorder);
-    box-shadow:0 2px 6px var(--glassShadow);
+    box-shadow:0 2px 7px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    color:var(--sub); font-size:11px;
   }
-  .gc-go { font-size:22px; opacity:.72; }
+  .gc-online .dot { width:6px; height:6px; box-shadow:0 0 0 3px var(--accentSoft); }
+  .gc-online b { font-weight:650; color:var(--text); }
+  .gc-go { font-size:21px; color:var(--sub); opacity:.6; transition:transform .18s ease, opacity .18s ease; }
+  .game-card:hover .gc-go { transform:translateX(2px); opacity:.85; }
   .quick { gap:12px; padding-bottom:10px; }
   .pill {
     padding:13px 12px; border-radius:18px; font-size:13px; font-weight:600; color:var(--text);
-    background:var(--glass);
+    background:linear-gradient(150deg, var(--glassStrong), var(--glass));
     border:1px solid var(--glassBorder);
-    -webkit-backdrop-filter:blur(20px) saturate(180%); backdrop-filter:blur(20px) saturate(180%);
     box-shadow:0 6px 18px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
-    transition:transform .18s cubic-bezier(.2,.8,.2,1), background .18s, box-shadow .18s;
+    transition:transform .16s cubic-bezier(.22,.8,.28,1), box-shadow .16s ease, border-color .16s ease;
   }
   .pill:hover {
-    background:var(--glassStrong); transform:translateY(-1px);
+    transform:translateY(-1px);
+    border-color:var(--glassHi);
     box-shadow:0 10px 24px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
   }
-  .pill:active { transform:scale(.975); }
+  .pill:active { transform:scale(.985); }
+  .pill-badge { box-shadow:0 0 0 2px var(--glassHi); }
   .bottombar {
     flex-basis:52px; height:52px; padding:0 18px;
-    background:var(--glass);
-    -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%);
+    background:linear-gradient(180deg, transparent, var(--glass));
     border-top:1px solid var(--glassBorder);
+    box-shadow:0 -6px 18px rgba(60,96,90,.04);
   }
   .settings-btn {
     padding:8px 14px; border-radius:999px; font-weight:600;
     background:var(--glass); border:1px solid var(--glassBorder);
-    box-shadow:0 2px 8px var(--glassShadow);
-    transition:background .18s, transform .18s;
+    box-shadow:0 2px 8px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    transition:background .16s ease, transform .16s ease, box-shadow .16s ease;
   }
-  .settings-btn:hover { background:var(--glassStrong); color:var(--text); transform:translateY(-1px); }
-  .ver { font-size:11px; letter-spacing:.2px; opacity:.85; }
-  .sheet-mask { background:var(--mask); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); }
+  .settings-btn:hover {
+    background:var(--glassStrong); color:var(--text); transform:translateY(-1px);
+    box-shadow:0 4px 12px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+  }
+  .ver { font-size:11px; letter-spacing:.3px; color:var(--sub); opacity:.9; }
+  .sheet-mask { background:var(--mask); -webkit-backdrop-filter:none; backdrop-filter:none; }
   .sheet {
     background:var(--sheet);
-    -webkit-backdrop-filter:blur(30px) saturate(180%); backdrop-filter:blur(30px) saturate(180%);
+    -webkit-backdrop-filter:none; backdrop-filter:none;
     border:1px solid var(--glassBorder); border-bottom:none;
     border-radius:28px 28px 0 0;
     box-shadow:0 -18px 50px var(--sheetShadow), 0 1px 0 var(--glassHi) inset;
@@ -4123,14 +4405,14 @@ function createLauncherWindow() {
   .sheet-ico {
     width:28px; height:28px; border-radius:10px;
     background:var(--glass); border:1px solid var(--glassBorder);
-    box-shadow:0 2px 6px var(--glassShadow);
+    box-shadow:0 2px 6px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
   }
   .sheet-close {
     width:30px; height:30px; border-radius:50%;
     background:var(--chip); color:var(--sub);
-    transition:background .18s, color .18s, transform .18s;
+    transition:background .16s ease, color .16s ease, transform .16s ease;
   }
-  .sheet-close:hover { background:var(--chipHover); color:var(--text); transform:scale(1.04); }
+  .sheet-close:hover { background:var(--chipHover); color:var(--text); transform:scale(1.03); }
   .sheet-body { padding-bottom:20px; }
   .sec-title { font-size:11.5px; letter-spacing:.3px; margin:16px 4px 8px; }
   .sheet-group {
@@ -4139,7 +4421,7 @@ function createLauncherWindow() {
     border-radius:20px;
     padding:12px 14px;
     box-shadow:0 4px 14px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
-    -webkit-backdrop-filter:blur(16px) saturate(160%); backdrop-filter:blur(16px) saturate(160%);
+    -webkit-backdrop-filter:none; backdrop-filter:none;
   }
   .sheet-group .row:first-child { margin-top:0; }
   .sel-btn {
@@ -4147,13 +4429,20 @@ function createLauncherWindow() {
     box-shadow:0 1px 0 var(--glassHi) inset;
   }
   .sel-btn:hover { background:var(--glassStrong); border-color:var(--glassBorder); }
+  .sel-menu {
+    background:var(--menuBg); border:1px solid var(--glassBorder); border-radius:14px;
+    box-shadow:0 16px 38px var(--sheetShadow);
+  }
   .info-btn {
     background:var(--glass); color:var(--text);
     border:1px solid var(--glassBorder);
-    box-shadow:0 1px 4px var(--glassShadow);
-    transition:background .16s, transform .16s, box-shadow .16s;
+    box-shadow:0 1px 4px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+    transition:background .16s ease, transform .16s ease, box-shadow .16s ease;
   }
-  .info-btn:hover { background:var(--glassStrong); color:var(--text); transform:translateY(-1px); box-shadow:0 3px 8px var(--glassShadow); }
+  .info-btn:hover {
+    background:var(--glassStrong); color:var(--text); transform:translateY(-1px);
+    box-shadow:0 3px 8px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+  }
   .theme-card { border-radius:14px; box-shadow:0 2px 8px var(--glassShadow); }
   .switch .track { background:var(--track); border-color:transparent; }
   .sc-key.editable { background:var(--glass); border-color:var(--glassBorder); }
@@ -4161,8 +4450,27 @@ function createLauncherWindow() {
   .help-card {
     border-radius:24px; background:var(--menuBg);
     border:1px solid var(--glassBorder);
-    box-shadow:0 24px 70px var(--sheetShadow);
+    box-shadow:0 24px 70px var(--sheetShadow), 0 1px 0 var(--glassHi) inset;
   }
+  #launcherToast {
+    position:fixed; z-index:9999; display:none; left:50%; bottom:18px; transform:translateX(-50%);
+    width:max-content; max-width:min(520px,92vw); padding:9px 14px; border-radius:8px;
+    background:#12222e; color:#a8d8ff; border:1px solid #2a4a63; font-size:12px; line-height:1.6;
+    white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 6px 18px rgba(0,0,0,.45); pointer-events:none;
+  }
+  #launcherToast.error { background:#2a1414; color:#ffb4b4; border-color:#7a2a2a; }
+  ${modernAssets ? modernAssets.css : ''}
+  #useModern[hidden], body.wide #useModern { display:none }
+  #useModern svg { width:16px; height:16px; vertical-align:middle }
+  body.wide > .content, body.wide > .bottombar { display:none }
+  body.wide .shortcut-sheet { max-width:680px; margin:auto; background:var(--menuBg); border-radius:8px 8px 0 0 }
+  body.wide .sheet-group { border-radius:8px; box-shadow:none; border-color:var(--border) }
+  #settingSections { display:none }
+  body.wide #settingSections { display:flex; gap:6px; padding:0 0 12px }
+  ${festivalCss}
+  ${classicCss}
+  #settingSections button { flex:1; border:0; border-radius:6px; padding:8px 0; cursor:pointer; color:var(--text); background:var(--chip) }
+  #settingSections button:hover { background:var(--accentSoft2) }
 </style>
 </head>
 <body>
@@ -4172,6 +4480,7 @@ function createLauncherWindow() {
       <span class="tb-title">火影忍者启动器</span>
     </div>
     <div class="tb-actions">
+      <button class="tb-btn" id="useModern" hidden title="切换到新版横版" aria-label="切换到新版横版"></button>
       <button class="tb-btn" id="btnDebug" title="调试控制台">🐞</button>
       <button class="tb-btn" id="btnMin" title="最小化">&#8211;</button>
       <button class="tb-btn tb-close" id="btnClose" title="关闭">&#10005;</button>
@@ -4200,11 +4509,12 @@ function createLauncherWindow() {
       </div>
     </div>
 
+    <div class="classic-scene" aria-hidden="true"></div>
     <div class="quick">
       <button class="pill" id="btnJoinGroup" onclick="joinQQGroup()">&#128172; 加入QQ群</button>
       <button class="pill" onclick="openSite()">&#127760; 官方网站</button>
-      <button class="pill" onclick="openBanPanel()">&#128737; 禁用 / 解禁</button>
-      <button class="pill" id="btnAnnouncement" onclick="openAnnouncements()">&#128227; 公告<span class="pill-badge" id="noticeBadge"></span></button>
+      <button class="pill" id="btnBanPanel" onclick="openBanPanel()">&#128737; 禁用 / 解禁</button>
+      <button class="pill" id="btnAnnouncement" onclick="openAnnouncements()">&#128227; 资讯<span class="pill-badge" id="noticeBadge"></span></button>
 
     </div>
   </main>
@@ -4224,6 +4534,9 @@ function createLauncherWindow() {
     <div class="sheet-body">
       <div class="sec-title">主题</div>
       <div class="sheet-group">
+        <button type="button" id="activityChoice" hidden onclick="setTheme(this.dataset.theme)">
+          <span>活动主题</span><strong></strong>
+        </button>
         <div class="theme-grid" id="themeGrid"></div>
       </div>
 
@@ -4237,8 +4550,8 @@ function createLauncherWindow() {
 
           <button class="info-btn" onclick="openHelp('flash')" title="Flash 版本说明">说明</button>
         </div>
-        <div class="field-label">游戏入口</div>
-        <div class="sel-row">
+        <div class="field-label classic-entry">游戏入口</div>
+        <div class="sel-row classic-entry">
           <select class="sel" id="gameEntrySel" onchange="changeGameEntry(this.value)">
             <option value="qqgame">QQ游戏大厅（默认）</option>
             <option value="official">官网</option>
@@ -4362,7 +4675,7 @@ function createLauncherWindow() {
         <div class="row" style="margin-top:0">
           <span class="row-label">游戏窗口快捷键</span>
           <button class="info-btn" onclick="openHelp('shortcuts')" title="快捷键说明">说明</button>
-          <button class="info-btn" onclick="openShortcutSheet()">设置</button>
+          <button class="info-btn classic-entry" onclick="openShortcutSheet()">设置</button>
         </div>
       </div>
     </div>
@@ -4386,10 +4699,10 @@ function createLauncherWindow() {
   </section>
 
   <div class="help-mask" id="helpMask"></div>
-  <section class="help-card" id="helpCard">
+  <section class="help-card" id="helpCard" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
     <div class="help-head">
       <span id="helpTitle"></span>
-      <button class="sheet-close" id="btnHelpClose">&#10005;</button>
+      <button class="sheet-close" id="btnHelpClose" aria-label="关闭说明">&#10005;</button>
     </div>
     <div class="help-body guide" id="helpBody"></div>
   </section>
@@ -4397,35 +4710,35 @@ function createLauncherWindow() {
   <div class="help-mask" id="noticeMask"></div>
   <section class="help-card" id="noticeCard">
     <div class="help-head">
-      <span>公告</span>
+      <span>资讯中心</span>
       <button class="sheet-close" id="btnNoticeClose">&#10005;</button>
     </div>
     <div class="help-body" id="noticeBody"></div>
   </section>
 
   <div class="help-mask" id="banMask"></div>
-  <section class="help-card ban-card" id="banCard">
+  <section class="help-card ban-card" id="banCard" role="dialog" aria-modal="true" aria-labelledby="banTitle" aria-describedby="banHint">
     <div class="help-head">
-      <span>账号禁用申请</span>
-      <button class="sheet-close" id="btnBanClose">&#10005;</button>
+      <span id="banTitle">账号禁用申请</span>
+      <button class="sheet-close" id="btnBanClose" aria-label="关闭申请" title="关闭申请">&#10005;</button>
     </div>
     <div class="ban-tabs">
       <button class="ban-tab active" id="banTabBan" type="button">申请禁用</button>
       <button class="ban-tab" id="banTabUnban" type="button">申请解禁</button>
     </div>
-    <div class="ban-hint" id="banHint">填写要禁用的 QQ、原因和本人联系方式（QQ / 电话二选一）。提交后会发送邮件给管理员审批。</div>
+    <div class="ban-hint" id="banHint"></div>
     <div class="ban-field">
-      <label>QQ 账号</label>
+      <label for="banTarget">QQ 账号</label>
       <input class="ban-input" id="banTarget" inputmode="numeric" placeholder="要禁用 / 解禁的 QQ 号" autocomplete="off">
     </div>
     <div class="ban-field">
-      <label id="banReasonLabel">禁用原因</label>
+      <label id="banReasonLabel" for="banReason">禁用原因</label>
       <input class="ban-input" id="banReason" maxlength="200" placeholder="请填写禁用原因" autocomplete="off">
     </div>
     <div class="ban-field">
-      <label>本人联系方式（QQ 和电话二选一）</label>
+      <label for="banContactValue">本人联系方式<span class="ban-contact-note">（QQ 和电话二选一）</span></label>
       <div class="ban-contact-row">
-        <select class="ban-input ban-contact-type" id="banContactType">
+        <select class="ban-input ban-contact-type" id="banContactType" aria-label="联系方式类型">
           <option value="qq">联系QQ</option>
           <option value="phone">联系电话</option>
         </select>
@@ -4433,7 +4746,7 @@ function createLauncherWindow() {
       </div>
     </div>
     <button class="ban-submit" id="banSubmit" type="button">提交禁用申请</button>
-    <div class="ban-msg" id="banMsg"></div>
+    <div class="ban-msg" id="banMsg" role="status"></div>
   </section>
 
   <script>
@@ -4465,6 +4778,9 @@ function createLauncherWindow() {
     const SHORTCUT_GROUP_ORDER = ${JSON.stringify(shortcuts.GROUP_ORDER)};
     const SHORTCUT_FIXED = ${JSON.stringify(shortcuts.fixed())};
     let curTheme = '${currentTheme}';
+    let offeredTheme = ${JSON.stringify(availableTheme())};
+    const regularIds = new Set(${JSON.stringify([...regularBanners])});
+    let regularBanner = ${JSON.stringify(regularBanners.has(config.bannerId) ? config.bannerId : launcherGallery.defaultId)};
 
     function launchGame(url, name, launcherId) { ipcRenderer.send('launch-game', { url: url, name: name, launcherId: launcherId }); }
     function joinQQGroup() {
@@ -4762,7 +5078,13 @@ function createLauncherWindow() {
       var id = btn && btn.dataset ? btn.dataset.sid : '';
       if (!id) return;
       if (shortcutCaptureId === id) { cancelShortcut(); return; }
-      cancelShortcut();
+      if (shortcutCaptureId) {
+        cancelShortcut();
+        btn = Array.from(document.querySelectorAll('#shortcutList .sc-key.editable')).find(function (el) {
+          return el.dataset.sid === id;
+        });
+        if (!btn) return;
+      }
       shortcutCaptureId = id;
       btn.textContent = '按下新组合…';
       setShortcutHint('按下新组合…（Esc 取消）');
@@ -4814,7 +5136,14 @@ function createLauncherWindow() {
     }
     function setTheme(t) { ipcRenderer.send('set-theme', t); }
 
-    function applyTheme(t) {
+    function applyTheme(t, offered) {
+      if (offered !== undefined) offeredTheme = offered;
+      document.body.dataset.theme = t;
+      const activity = document.getElementById('activityChoice');
+      activity.hidden = !offeredTheme;
+      activity.dataset.theme = offeredTheme;
+      activity.querySelector('strong').textContent = offeredTheme ? THEMES[offeredTheme].name : '';
+      const previousBanner = THEMES[curTheme].bannerId;
       const th = THEMES[t] || THEMES.mint;
       const r = document.documentElement.style;
       r.setProperty('--bg', th.bg);
@@ -4846,27 +5175,30 @@ function createLauncherWindow() {
       r.setProperty('--menuText', th.text);
       r.setProperty('--hover', th.hover);
       r.setProperty('--shadow', th.shadow);
-      // 切换主题时同步更新 Liquid Glass 材质（否则暗色主题仍沿用初始主题的浅色玻璃 → 白底白字）
-      r.setProperty('--glass', darkTheme ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.58)');
-      r.setProperty('--glassStrong', darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.82)');
-      r.setProperty('--glassBorder', darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.78)');
-      r.setProperty('--glassHi', darkTheme ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.85)');
-      r.setProperty('--glassShadow', darkTheme ? 'rgba(0,0,0,0.42)' : 'rgba(31,41,55,0.08)');
-      r.setProperty('--sheet', darkTheme ? 'rgba(20,26,36,0.82)' : 'rgba(255,255,255,0.72)');
-      r.setProperty('--sheetShadow', darkTheme ? 'rgba(0,0,0,0.55)' : 'rgba(15,23,42,0.16)');
-      r.setProperty('--mask', darkTheme ? 'rgba(0,0,0,0.5)' : 'rgba(15,23,42,0.24)');
-      r.setProperty('--chip', darkTheme ? 'rgba(255,255,255,0.10)' : 'rgba(120,120,128,0.12)');
-      r.setProperty('--chipHover', darkTheme ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.22)');
-      r.setProperty('--track', darkTheme ? 'rgba(255,255,255,0.18)' : 'rgba(120,120,128,0.2)');
-      r.setProperty('--glow1', darkTheme ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.72)');
-      r.setProperty('--glow2', darkTheme ? 'rgba(56,189,248,0.10)' : 'rgba(125,211,252,0.22)');
-      r.setProperty('--glow3', darkTheme ? 'rgba(139,92,246,0.10)' : 'rgba(196,181,253,0.22)');
+      // 切换主题时同步更新 iOS Glass 材质变量（避免暗色主题沿用浅色玻璃）
+      r.setProperty('--glass', darkTheme ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.68)');
+      r.setProperty('--glassStrong', darkTheme ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.86)');
+      r.setProperty('--glassBorder', darkTheme ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.82)');
+      r.setProperty('--glassHi', darkTheme ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.92)');
+      r.setProperty('--glassShadow', darkTheme ? 'rgba(0,0,0,0.36)' : 'rgba(52,89,83,0.10)');
+      r.setProperty('--sheet', darkTheme ? 'rgba(22,28,35,0.94)' : 'rgba(250,253,252,0.94)');
+      r.setProperty('--sheetShadow', darkTheme ? 'rgba(0,0,0,0.50)' : 'rgba(36,66,61,0.16)');
+      r.setProperty('--mask', darkTheme ? 'rgba(0,0,0,0.45)' : 'rgba(25,45,42,0.16)');
+      r.setProperty('--chip', darkTheme ? 'rgba(255,255,255,0.09)' : 'rgba(84,116,110,0.08)');
+      r.setProperty('--chipHover', darkTheme ? 'rgba(255,255,255,0.15)' : 'rgba(84,116,110,0.14)');
+      r.setProperty('--track', darkTheme ? 'rgba(255,255,255,0.16)' : 'rgba(84,116,110,0.14)');
+      r.setProperty('--glow1', darkTheme ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.78)');
+      r.setProperty('--glow2', darkTheme ? 'rgba(120,200,185,0.10)' : 'rgba(166,218,207,0.28)');
+      r.setProperty('--glow3', darkTheme ? 'rgba(150,190,220,0.09)' : 'rgba(190,225,232,0.24)');
       closeSelectMenus();
-      const cards = document.querySelectorAll('.theme-card');
+      const cards = document.querySelectorAll('#themeGrid .theme-card, #activityChoice');
       for (let i = 0; i < cards.length; i++) {
-        cards[i].classList.toggle('active', cards[i].dataset.theme === t);
+        const activeCard = cards[i].dataset.theme === t;
+        cards[i].classList.toggle('active', activeCard);
+        cards[i].setAttribute('aria-pressed', String(activeCard));
       }
       curTheme = t;
+      if (previousBanner !== th.bannerId) syncBanner();
     }
 
     // 底色相对亮度判断：暗色主题的卡片标签要用浅色字
@@ -4895,11 +5227,15 @@ function createLauncherWindow() {
       const g = document.getElementById('themeGrid');
       Object.keys(THEMES).forEach(function (k) {
         const th = THEMES[k];
-        const c = document.createElement('div');
+        if (th.event) return;
+        const c = document.createElement('button');
+        c.type = 'button';
         c.className = 'theme-card';
         c.dataset.theme = k;
         c.style.background = th.bg;
         if (isDarkColor(th.winBg)) c.classList.add('dark');
+        c.setAttribute('aria-label', '切换主题：' + th.name);
+        c.setAttribute('aria-pressed', 'false');
         c.innerHTML = '<span>' + th.name + '</span>';
         c.onclick = function () { setTheme(k); };
         g.appendChild(c);
@@ -4911,9 +5247,13 @@ function createLauncherWindow() {
     const shortcutMask = document.getElementById('shortcutMask');
     const shortcutSheet = document.getElementById('shortcutSheet');
     function openSheet() {
-      sheet.classList.add('open');
-      mask.classList.add('open');
-      document.body.classList.add('sheet-open');
+      if (document.body.classList.contains('wide')) {
+        window.dispatchEvent(new CustomEvent('launcher-page', { detail: 'settings' }));
+      } else {
+        sheet.classList.add('open');
+        mask.classList.add('open');
+        document.body.classList.add('sheet-open');
+      }
       refreshStorageInfo();
       renderShortcuts();
       syncSelectLabels();
@@ -4991,7 +5331,7 @@ function createLauncherWindow() {
     }
     function activeSheetBody() {
       if (shortcutSheet && shortcutSheet.classList.contains('open')) return shortcutSheet.querySelector('.sheet-body');
-      if (sheet && sheet.classList.contains('open')) return sheet.querySelector('.sheet-body');
+      if (sheet.classList.contains('open') || document.body.dataset.page === 'settings') return sheet.querySelector('.sheet-body');
       return null;
     }
     function stopSheetScroll() {
@@ -5022,7 +5362,7 @@ function createLauncherWindow() {
     ipcRenderer.on('open-settings', function (e, section) {
       openSheet();
       if (!section) return;
-      if (section === 'shortcuts') {
+      if (section === 'shortcuts' && !document.body.classList.contains('wide')) {
         openShortcutSheet();
         return;
       }
@@ -5033,7 +5373,7 @@ function createLauncherWindow() {
       var titles = body.querySelectorAll('.sec-title');
       for (var i = 0; i < titles.length; i++) {
         if (titles[i].textContent.trim() === label) {
-          body.scrollTop = Math.max(0, titles[i].offsetTop - body.offsetTop - 8);
+          body.scrollTop = Math.max(0, body.scrollTop + titles[i].getBoundingClientRect().top - body.getBoundingClientRect().top - 8);
           break;
         }
       }
@@ -5088,6 +5428,10 @@ function createLauncherWindow() {
     var openSelectBtn = null;
     var selectOpenedAt = 0;
     function closeSelectMenus() {
+      if (openSelectBtn) {
+        openSelectBtn.setAttribute('aria-expanded', 'false');
+        openSelectBtn.removeAttribute('aria-activedescendant');
+      }
       if (openSelectMenu) openSelectMenu.classList.remove('open');
       if (openSelectWrap) openSelectWrap.classList.remove('open');
       openSelectWrap = null;
@@ -5128,6 +5472,12 @@ function createLauncherWindow() {
       btn.appendChild(arrow);
       var menu = document.createElement('div');
       menu.className = 'sel-menu';
+      menu.id = sel.id + '-options';
+      menu.setAttribute('role', 'listbox');
+      btn.setAttribute('aria-controls', menu.id);
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
+      if (sel.hasAttribute('aria-label')) btn.setAttribute('aria-label', sel.getAttribute('aria-label'));
       wrap.appendChild(btn);
       sel.parentNode.insertBefore(wrap, sel);
       document.body.appendChild(menu);
@@ -5141,7 +5491,15 @@ function createLauncherWindow() {
         if (!opt || opt.tagName !== 'OPTION') return;
         var item = document.createElement('div');
         item.className = 'sel-opt' + (opt.value === sel.value ? ' active' : '');
+        item.id = menu.id + '-' + opt.index;
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(opt.selected));
         item.textContent = opt.textContent;
+        if (opt.matches(':disabled')) {
+          item.setAttribute('aria-disabled', 'true');
+          menu.appendChild(item);
+          return;
+        }
         item.addEventListener('click', function (ev) {
           ev.stopPropagation();
           sel.value = opt.value;
@@ -5168,8 +5526,29 @@ function createLauncherWindow() {
         refreshLabel();
       }
       btn.addEventListener('mousedown', function (ev) {
-        // 不抢焦点，避免触发 .sheet-body 滚动/平滑滚动惯性把刚展开的下拉又关掉
+        // 点击时再用 preventScroll 聚焦，避免设置面板自动滚动。
         ev.preventDefault();
+      });
+      btn.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Tab') { closeSelectMenus(); return; }
+        var cursor = openSelectMenu === menu ? menu.querySelector('.key-focus') : null;
+        if (openSelectMenu === menu && (ev.key === 'Enter' || ev.key === ' ')) {
+          ev.preventDefault();
+          if (cursor) cursor.click();
+          else closeSelectMenus();
+          return;
+        }
+        if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+        ev.preventDefault();
+        if (openSelectMenu !== menu) btn.click();
+        var items = Array.from(menu.querySelectorAll('.sel-opt:not([aria-disabled])'));
+        if (!items.length) return;
+        var i = items.indexOf(cursor || menu.querySelector('.active'));
+        var next = items[Math.max(0, Math.min(items.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1)))];
+        if (cursor) cursor.classList.remove('key-focus');
+        next.classList.add('key-focus');
+        btn.setAttribute('aria-activedescendant', next.id);
+        next.scrollIntoView({ block: 'nearest' });
       });
       btn.addEventListener('click', function (ev) {
         ev.stopPropagation();
@@ -5177,6 +5556,8 @@ function createLauncherWindow() {
         closeSelectMenus();
         if (willOpen) {
           if (typeof stopSheetScroll === 'function') stopSheetScroll();
+          btn.focus({ preventScroll: true });
+          btn.setAttribute('aria-expanded', 'true');
           rebuild();
           wrap.classList.add('open');
           placeSelectMenu(btn, menu);
@@ -5196,6 +5577,7 @@ function createLauncherWindow() {
       closeSelectMenus();
     });
     window.addEventListener('resize', closeSelectMenus);
+    window.addEventListener('blur', closeSelectMenus);
     window.addEventListener('scroll', function (e) {
       if (!openSelectWrap) return;
       if (openSelectMenu && openSelectMenu.contains(e.target)) return;
@@ -5288,13 +5670,13 @@ function createLauncherWindow() {
         title: '游戏入口说明',
         html:
           '<p>决定游戏窗口打开哪个页面，<b>新开窗口生效</b>。</p>' +
-          '<span class="h">官网入口（默认）</span>' +
-          '<p>直接打开火影官网 <code>huoying.qq.com</code>，登录页是官网样式。稳定、改动少。</p>' +
-          '<span class="h">QQ游戏大厅入口</span>' +
+          '<span class="h">QQ游戏大厅入口（默认）</span>' +
           '<p>打开 QQ 游戏大厅内嵌页 <code>minigame.qq.com/.../app_frame/?appid=10190</code>，登录页显示「QQ游戏」。</p>' +
-          '<p>好处：登录后更容易抓到 skey 凭证，配合账号栏可以直接一键进游戏；部分机器观感更好。短板：页面结构由腾讯维护，改版时可能需要切回官网。</p>' +
+          '<p>好处：登录后更容易抓到 skey 凭证，配合账号栏可以直接一键进游戏；部分机器观感更好。入口偶发失败时会保持大厅入口自动重试，不会自动跳到官网。</p>' +
+          '<span class="h">官网入口</span>' +
+          '<p>直接打开火影官网 <code>huoying.qq.com</code>，登录页是官网样式。稳定、改动少。</p>' +
           '<span class="h">怎么选</span>' +
-          '<p>先按默认官网用；如果想用账号栏的凭证直连、或者想对比登录页/画面效果，再切到 QQ 游戏大厅。切回官网随时可以。</p>'
+          '<p>默认使用 QQ 游戏大厅；如果大厅页面结构改版或你更喜欢官网样式，可在设置里手动切到官网。切回大厅随时可以。</p>'
       },
       quality: {
         title: '游戏画面画质说明',
@@ -5447,17 +5829,43 @@ function createLauncherWindow() {
 
     const helpMask = document.getElementById('helpMask');
     const helpCard = document.getElementById('helpCard');
+    // These two overlays share their markup with the classic layout.
+    function focusOverlay(card, field) {
+      if (card.id !== 'banCard' && !document.body.classList.contains('wide')) return;
+      card.returnFocus = document.activeElement;
+      document.getElementById(field).focus({preventScroll:true});
+    }
+    function restoreOverlayFocus(card) {
+      const origin = card.returnFocus;
+      card.returnFocus = null;
+      if (origin && origin.isConnected) origin.focus({preventScroll:true});
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      const card = document.querySelector('#helpCard.open, #banCard.open');
+      if (!card || (card.id !== 'banCard' && !document.body.classList.contains('wide'))) return;
+      const controls = Array.from(card.querySelectorAll('button, input, select, [tabindex="0"]'))
+        .filter(el => !el.disabled && el.offsetWidth);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (first && (!card.contains(e.target) || e.target === (e.shiftKey ? first : last))) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    });
     function openHelp(key) {
       const h = HELP[key];
       if (!h) return;
       document.getElementById('helpTitle').textContent = h.title;
       document.getElementById('helpBody').innerHTML = h.html;
+      document.getElementById('helpBody').scrollTop = 0;
       helpMask.classList.add('open');
       helpCard.classList.add('open');
+      focusOverlay(helpCard, 'btnHelpClose');
     }
     function closeHelp() {
       helpMask.classList.remove('open');
       helpCard.classList.remove('open');
+      restoreOverlayFocus(helpCard);
     }
     document.getElementById('btnHelpClose').onclick = closeHelp;
     helpMask.onclick = closeHelp;
@@ -5479,70 +5887,128 @@ function createLauncherWindow() {
       noticeBadge.textContent = n > 9 ? '9+' : String(n);
       noticeBadge.classList.add('show');
     }
-    // 拉一次公告，算未读数（createdAt 大于上次已读时间的算未读）
-    // 节流：在线人数事件每 5 秒来一次，不能每次都请求服务器
+    let lastNews = null;
+    let newsRequest = null;
+    let requestedRow = null;
+    let stream = null;
+    let lastPush = 0;
+    let lastSync = 0;
     let lastNoticeFetchAt = 0;
-    function refreshNoticeBadge(force) {
-      const now = Date.now();
-      if (!force && now - lastNoticeFetchAt < 20000) return Promise.resolve(0);
-      lastNoticeFetchAt = now;
-      return ipcRenderer.invoke('get-announcements').then(function (data) {
-        if (!data || data.ok === false) { setNoticeBadge(0); return 0; }
-        const seen = Number(data.seenAt) || 0;
-
-        const list = data && Array.isArray(data.announcements) ? data.announcements : [];
-        let unread = 0;
-        for (let i = 0; i < list.length; i++) {
-          if ((Number(list[i].createdAt) || 0) > seen) unread++;
+    function syncBanner() {
+      window.dispatchEvent(new CustomEvent('launcher-art', { detail: THEMES[curTheme].bannerId || regularBanner }));
+    }
+    function syncLauncher(data, server) {
+      if (!data) return;
+      if (data.eventKey && !server) ipcRenderer.send('launcher-event-key', data.eventKey);
+      if (server && !stream) {
+        stream = new EventSource(new URL('/api/launcher-events', server).href);
+        stream.onmessage = function (event) {
+          const change = JSON.parse(event.data);
+          lastPush = Date.now();
+          syncLauncher(change);
+        };
+      }
+      // Don't let a heartbeat already in flight undo a newer push.
+      if (server && Date.now() - lastPush < 3000) return;
+      if (regularIds.has(data.bannerId)) {
+        regularBanner = data.bannerId;
+        syncBanner();
+      }
+      if (data.newsVersion) {
+        lastSync = Date.now();
+        if (!lastNews || data.newsVersion !== lastNews.newsVersion) refreshNoticeBadge(true, data.newsVersion);
+      }
+    }
+    ipcRenderer.on('launcher-sync', (_, data, server) => syncLauncher(data, server));
+    function noticeOpen() {
+      return document.body.dataset.page === 'news' || noticeCard.classList.contains('open');
+    }
+    function showNews(data) {
+      const body = document.getElementById('noticeBody');
+      const offset = body.scrollTop;
+      const latestAt = renderAnnouncements(data);
+      if (requestedRow !== null) {
+        const row = body.children[requestedRow];
+        body.scrollTop = row ? row.offsetTop - body.firstElementChild.offsetTop : 0;
+        requestedRow = null;
+      } else body.scrollTop = offset;
+      if (latestAt > (Number(data.seenAt) || 0)) {
+        ipcRenderer.invoke('mark-announcements-read', latestAt).catch(function () {});
+      }
+      setNoticeBadge(0);
+    }
+    let queuedVersion = '';
+    function refreshNoticeBadge(force, version) {
+      if (newsRequest) {
+        if (version) queuedVersion = version;
+        return newsRequest;
+      }
+      if (!force && Date.now() - lastNoticeFetchAt < 3000) return;
+      lastNoticeFetchAt = Date.now();
+      newsRequest = ipcRenderer.invoke('get-announcements').then(function (data) {
+        if (!data || data.ok === false || !Array.isArray(data.announcements)) throw new Error('offline');
+        const changed = !lastNews || !data.newsVersion || lastNews.newsVersion !== data.newsVersion;
+        lastNews = data;
+        if (changed) window.dispatchEvent(new CustomEvent('launcher-notices', {detail:data}));
+        if (noticeOpen()) {
+          if (changed || requestedRow !== null) showNews(data);
+        } else {
+          setNoticeBadge(data.announcements.filter(item => Number(item.createdAt) > (Number(data.seenAt) || 0)).length);
         }
-        setNoticeBadge(unread);
-        return unread;
-      }).catch(function () { setNoticeBadge(0); return 0; });
+        if (data.eventsUrl) syncLauncher({}, data.eventsUrl);
+      }).catch(function () {
+        if (!lastNews) {
+          window.dispatchEvent(new CustomEvent('launcher-notices'));
+          if (noticeOpen()) document.getElementById('noticeBody').textContent = '暂时无法获取资讯，正在重试…';
+        }
+      }).finally(function () {
+        newsRequest = null;
+        const next = queuedVersion;
+        queuedVersion = '';
+        if (next && (!lastNews || lastNews.newsVersion !== next)) refreshNoticeBadge(true);
+      });
+      return newsRequest;
     }
 
+    const newsLabels = new Map([
+      ['notice', '公告'], ['update', '版本更新'], ['event', '活动前瞻'],
+      ['guide', '实用指南'], ['other', '其他资讯']
+    ]);
+    function newsTag(type) {
+      const key = newsLabels.has(type) ? type : 'notice';
+      return '<span class="news-type ' + (key === 'notice' ? 'type-notice' : key) + '">' + newsLabels.get(key) + '</span>';
+    }
     function renderAnnouncements(data) {
       const body = document.getElementById('noticeBody');
       const list = (data && Array.isArray(data.announcements) ? data.announcements : [])
         .slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
       if (!list.length) {
-        body.innerHTML = '<div style="color:var(--sub);font-size:12px;">暂无公告</div>';
+        body.innerHTML = '<div style="color:var(--sub);font-size:12px;">暂无资讯</div>';
         return 0;
       }
       body.innerHTML = list.map(function (a) {
-        const title = escapeHtml(a.title || '公告');
+        const title = escapeHtml(a.title || newsLabels.get(a.type) || '公告');
         const time = a.createdAt ? new Date(a.createdAt).toLocaleString() : '';
         const content = escapeHtml(a.content || '');
         return '<div class="notice-item">' +
-          '<div class="notice-title">' + title + '</div>' +
+          '<div class="notice-title">' + newsTag(a.type) + title + '</div>' +
           (time ? '<div class="notice-time">' + time + '</div>' : '') +
           (content ? '<div class="notice-content">' + content + '</div>' : '') +
         '</div>';
       }).join('');
       return list.reduce(function (m, a) { return Math.max(m, Number(a.createdAt) || 0); }, 0);
     }
-    function openAnnouncements() {
-      noticeMask.classList.add('open');
-      noticeCard.classList.add('open');
-      const body = document.getElementById('noticeBody');
-      body.innerHTML = '<div style="color:var(--sub);font-size:12px;">加载中…</div>';
-      ipcRenderer.invoke('get-announcements').then(function (data) {
-        if (data && data.ok === false) {
-          body.innerHTML = '<div style="color:var(--sub);font-size:12px;">无法连接服务器</div>';
-          return;
-        }
-        const latestAt = renderAnnouncements(data);
-
-        // 看过即标记已读：把「最新公告时间」写进配置，角标随之消失
-        if (latestAt > 0) {
-          ipcRenderer.invoke('mark-announcements-read', latestAt).then(function () {
-            setNoticeBadge(0);
-          }).catch(function () { /* ignore */ });
-        } else {
-          setNoticeBadge(0);
-        }
-      }).catch(function () {
-        body.innerHTML = '<div style="color:var(--sub);font-size:12px;">无法连接服务器</div>';
-      });
+    function openAnnouncements(index) {
+      if (document.body.classList.contains('wide')) {
+        window.dispatchEvent(new CustomEvent('launcher-page', { detail: 'news' }));
+      } else {
+        noticeMask.classList.add('open');
+        noticeCard.classList.add('open');
+      }
+      requestedRow = index || 0;
+      if (lastNews) showNews(lastNews);
+      else document.getElementById('noticeBody').textContent = '加载中…';
+      refreshNoticeBadge(true);
     }
 
     document.getElementById('btnNoticeClose').onclick = closeNotice;
@@ -5566,11 +6032,18 @@ function createLauncherWindow() {
     }
     function setBanMode(mode) {
       banMode = mode === 'unban' ? 'unban' : 'ban';
+      document.getElementById('banTitle').textContent = banMode === 'unban' ? '账号解禁申请' : '账号禁用申请';
+      document.getElementById('banTabBan').setAttribute('aria-pressed', String(banMode === 'ban'));
+      document.getElementById('banTabUnban').setAttribute('aria-pressed', String(banMode === 'unban'));
       document.getElementById('banTabBan').classList.toggle('active', banMode === 'ban');
       document.getElementById('banTabUnban').classList.toggle('active', banMode === 'unban');
-      document.getElementById('banHint').textContent = banMode === 'unban'
-        ? '解禁申请的联系方式必须与申请禁用时填写的一致，否则无法提交；提交后会发送邮件给管理员审批。'
-        : '填写要禁用的 QQ、原因和本人联系方式（QQ / 电话二选一）。提交后会发送邮件给管理员审批。';
+      const classic = !document.body.classList.contains('wide');
+      const unban = banMode === 'unban';
+      document.getElementById('banHint').textContent = classic
+        ? (unban ? '联系方式须与申请禁用时一致。' : '提交后，申请将发送给管理员审核。')
+        : (unban ? '解禁申请的联系方式必须与申请禁用时填写的一致，否则无法提交；提交后会发送邮件给管理员审批。'
+          : '填写要禁用的 QQ、原因和本人联系方式（QQ / 电话二选一）。提交后会发送邮件给管理员审批。');
+      document.getElementById('banTarget').placeholder = unban ? '请输入要解禁的 QQ 号' : '请输入要禁用的 QQ 号';
       document.getElementById('banReasonLabel').textContent = banMode === 'unban' ? '解禁原因（可选）' : '禁用原因';
       document.getElementById('banReason').placeholder = banMode === 'unban' ? '可选，例如：已核实无违规' : '请填写禁用原因';
       document.getElementById('banSubmit').textContent = banMode === 'unban' ? '提交解禁申请' : '提交禁用申请';
@@ -5585,11 +6058,12 @@ function createLauncherWindow() {
       setBanMode('ban');
       banMask.classList.add('open');
       banCard.classList.add('open');
-      setTimeout(function () { try { document.getElementById('banTarget').focus(); } catch (e) {} }, 80);
+      focusOverlay(banCard, 'banTarget');
     }
     function closeBanModal() {
       banMask.classList.remove('open');
       banCard.classList.remove('open');
+      restoreOverlayFocus(banCard);
     }
     document.getElementById('btnBanClose').onclick = closeBanModal;
     banMask.onclick = closeBanModal;
@@ -5642,9 +6116,10 @@ function createLauncherWindow() {
     // 未读角标：页面加载拉一次；之后每 30 秒刷新（后台发公告后能及时看到）
     // 另外窗口重新获得焦点、收到在线人数更新时也顺手刷新一次（20 秒节流）
     refreshNoticeBadge(true);
-    setInterval(function () { refreshNoticeBadge(true); }, 30 * 1000);
+    setInterval(function () {
+      if (Date.now() - lastSync > 12000 && (!lastNews || Date.now() - lastNoticeFetchAt >= 10000)) refreshNoticeBadge();
+    }, 5000);
     window.addEventListener('focus', function () { refreshNoticeBadge(); });
-    ipcRenderer.on('online-update', function () { refreshNoticeBadge(); });
 
 
 
@@ -5658,7 +6133,7 @@ function createLauncherWindow() {
 
     // 平滑滚动统一由上面的 onSheetWheel 接管（面板 + 遮罩）
 
-    ipcRenderer.on('theme-changed', function (e, t) { applyTheme(t); });
+    ipcRenderer.on('theme-changed', function (e, t, offered) { applyTheme(t, offered); });
     // Flash 版本下拉：内置 34 固定一项；隐藏设置里导入过就多一项「国际版 <版本>」
 
     function renderFlashOptions(status) {
@@ -5778,8 +6253,7 @@ function createLauncherWindow() {
       if (!el) return;
       el.textContent = text;
       el.style.display = 'block';
-      if (isError) { el.style.background = '#2a1414'; el.style.color = '#ffb4b4'; el.style.borderColor = '#7a2a2a'; }
-      else { el.style.background = '#12222e'; el.style.color = '#a8d8ff'; el.style.borderColor = '#2a4a63'; }
+      el.classList.toggle('error', isError);
       clearTimeout(window.__launcherToastT);
       window.__launcherToastT = setTimeout(function () { el.style.display = 'none'; }, isError ? 12000 : 5000);
     }
@@ -5790,14 +6264,25 @@ function createLauncherWindow() {
 
     document.addEventListener('DOMContentLoaded', function () { applyTheme(curTheme); });
   </script>
-<div id="launcherToast" style="position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:520px;padding:9px 14px;border-radius:8px;background:#2a1414;color:#ffb4b4;border:1px solid #7a2a2a;font-size:12px;line-height:1.6;display:none;z-index:9999;white-space:pre-wrap;box-shadow:0 6px 18px rgba(0,0,0,.45)"></div>
+<div id="launcherToast" role="status"></div>
+  <script>
+    (function () {
+      ${modernAssets ? modernAssets.icons : ''}
+      ${modernAssets ? modernAssets.script : ''}
+      if (typeof layout === 'function') layout(${modern}, false);
+    })();
+  </script>
 </body>
 </html>`;
 
-  launcherWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(launcherHtml));
+  const loaded = launcherWindow;
+  loaded.__starting = true;
+  const firstPaint = new Promise(resolve => loaded.once('ready-to-show', resolve));
+  loaded.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(launcherHtml));
 
-  launcherWindow.webContents.on('did-finish-load', () => {
-    launcherWindow.webContents.send('theme-changed', currentTheme);
+  loaded.webContents.on('did-finish-load', () => {
+    if (loaded !== launcherWindow || loaded.isDestroyed()) return;
+    launcherWindow.webContents.send('theme-changed', currentTheme, availableTheme());
     launcherWindow.webContents.send('flash-choice', config.flashChoice);
     launcherWindow.webContents.send('capture-mode-state', normalizeCaptureMode(captureModeForUi));
     launcherWindow.webContents.send('force-gpu-state', config.forceGpu !== false);
@@ -5815,10 +6300,27 @@ function createLauncherWindow() {
     launcherWindow.webContents.send('online-update', lastOnline || { fire: null, mini: null });
     // 启动早期攒下的提示（例如账号存储异常）在这里补发，避免用系统弹窗打断开机
     flushLauncherToasts();
+    if (!loaded.__starting) return;
+    const contentReady = loaded.webContents.executeJavaScript(`(async () => {
+      await Promise.race([window.launcherArtReady, new Promise(resolve => setTimeout(resolve, 1200))]);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      return document.body.classList.contains('wide');
+    })()`).catch(() => false);
+    Promise.all([firstPaint, contentReady]).then(([, wide]) => {
+      if (loaded !== launcherWindow || loaded.isDestroyed() || !loaded.__starting) return;
+      if (modern && !wide && loaded.__modern) applyLauncherSize(false);
+      loaded.__starting = false;
+      loaded.show();
+    });
   });
 
-  // 关闭即销毁（不再 hide）：玩游戏时启动器不必常驻一个渲染进程，托盘可随时重新打开。
-  // 注意：因此 window-all-closed 不再退出应用（见文件末尾），退出统一走托盘菜单 / before-quit。
+  // 关闭只隐藏已加载的窗口，托盘再次打开时直接显示，避免重建和解码主图；
+  // 真正退出时 isQuitting 为 true，仍会正常关闭并销毁。
+  launcherWindow.on('close', (e) => {
+    if (isQuitting) return;
+    e.preventDefault();
+    launcherWindow.hide();
+  });
   launcherWindow.on('closed', () => {
     launcherWindow = null;
   });
@@ -5829,6 +6331,7 @@ function createLauncherWindow() {
 // 显示启动器：窗口不存在（已销毁）时重建
 function showLauncherWindow() {
   if (launcherWindow && !launcherWindow.isDestroyed()) {
+    if (launcherWindow.__starting) return launcherWindow;
     if (launcherWindow.isMinimized()) launcherWindow.restore();
     launcherWindow.show();
     launcherWindow.focus();
@@ -5909,7 +6412,7 @@ function createGameWindow(url, gameName, account, opts) {
     supportsNewWindowMode: false
   }) : null;
 
-  // 游戏入口：官网（默认）/ QQ 游戏大厅 app_frame（闪客入口，登录页显示 QQ游戏）
+  // 游戏入口：QQ 游戏大厅 app_frame（默认，闪客入口）/ 官网
   if (!plain && !(opts && opts.exactUrl) && config.gameEntry === 'qqgame') url = QQGAME_ENTRY_URL;
 
   // 本窗口的会话槽位：让不同窗口的标签使用互不冲突的 partition（避免多窗口串号）
@@ -6047,6 +6550,7 @@ function createGameWindow(url, gameName, account, opts) {
     attachWindowWatch(guest, winLabel + ' webview');
     attachShortcuts(guest, win);
     attachCredentialCapture(guest);
+    if (!plain) roleHud.attach(guest);
     attachFlashQualityPatch(guest);
     // 画质兜底：每份新文档 dom-ready 后再注入一遍补丁源码。
     // 预加载只在「文档创建前」挂得上，解析期写死的 embed 只能靠这层 + preload 里的重建救回来。
@@ -6142,6 +6646,9 @@ function createGameWindow(url, gameName, account, opts) {
   // 宿主页重载时 did-finish-load 会再次触发；game-info 只发一次，
   // 否则 game.html 收到两次会重复建标签
   let gameInfoSent = false;
+  // 用事件维护全屏状态：Windows 进入全屏过程中可能夹带 maximize/unmaximize，
+  // 若此时直接读 win.isFullScreen() 会拿到旧值，导致工具栏短暂闪回顶部横条。
+  let fullscreenActive = false;
   win.webContents.on('did-finish-load', () => {
     if (!gameInfoSent) {
       gameInfoSent = true;
@@ -6152,6 +6659,7 @@ function createGameWindow(url, gameName, account, opts) {
       };
       win.webContents.send('game-info', {
         game: gameInfo,
+        homeAction: !plain && opts && opts.homeAction,
         accounts: plain ? [] : accounts,
         account: plain ? null : account,
         diskCache: config.diskCache !== false,
@@ -6181,7 +6689,7 @@ function createGameWindow(url, gameName, account, opts) {
     win.webContents.send('mute-update', isAudioMuted);
     win.webContents.send('window-state', {
       maximized: win.isMaximized(),
-      fullscreen: win.isFullScreen()
+      fullscreen: fullscreenActive
     });
 
     log('游戏窗口加载完成');
@@ -6191,17 +6699,22 @@ function createGameWindow(url, gameName, account, opts) {
   // 注意：enter/leave-full-screen 触发瞬间 isFullScreen() 可能还是旧值，必须用事件本身的状态
   const sendWindowState = (fsOverride) => {
     if (!win || win.isDestroyed()) return;
-    const fullscreen = (typeof fsOverride === 'boolean') ? fsOverride : win.isFullScreen();
+    if (typeof fsOverride === 'boolean') fullscreenActive = fsOverride;
+    const fullscreen = fullscreenActive;
     win.webContents.send('fullscreen-changed', fullscreen);
     win.webContents.send('window-state', {
       maximized: win.isMaximized(),
       fullscreen: fullscreen
     });
   };
+  win.__setFullscreen = (on) => {
+    fullscreenActive = !!on;
+    try { win.setFullScreen(!!on); } catch (e) { /* ignore */ }
+  };
   win.on('enter-full-screen', () => sendWindowState(true));
   win.on('leave-full-screen', () => sendWindowState(false));
-  win.on('maximize', () => sendWindowState());
-  win.on('unmaximize', () => sendWindowState());
+  win.on('maximize', () => { if (!fullscreenActive) sendWindowState(); });
+  win.on('unmaximize', () => { if (!fullscreenActive) sendWindowState(); });
 
 
   const ipcListeners = [];
@@ -6225,7 +6738,8 @@ function createGameWindow(url, gameName, account, opts) {
     try {
       // 全屏时点最大化：先退回窗口，再按普通最大化处理
       if (win.isFullScreen()) {
-        win.setFullScreen(false);
+        if (win.__setFullscreen) win.__setFullscreen(false);
+        else win.setFullScreen(false);
         return;
       }
       if (win.isMaximized()) win.unmaximize();
@@ -6273,10 +6787,10 @@ function createGameWindow(url, gameName, account, opts) {
   });
 
   addListener('launch-all-accounts-window', (event) => {
-    // 在当前窗口启动所有账号（每个账号用它最后一次的区服）
+    // 在当前窗口启动勾选了「一键启动」的账号（每个账号用它最后一次的区服）
     const senderWin = BrowserWindow.fromWebContents(event.sender);
     if (senderWin === win) {
-      const validAccounts = accounts.filter(a => a.qq);
+      const validAccounts = accounts.filter(a => a.qq && a.launchAll !== false);
       const blocked = [];
       validAccounts.forEach(account => {
         const hit = blocklist.isBlocked(account.qq);
@@ -6486,19 +7000,20 @@ function buildTrayMenuHtml() {
   return '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>' +
     '*{margin:0;padding:0;box-sizing:border-box}' +
     'html,body{height:100%;overflow-y:auto;overflow-x:hidden;background:transparent}' +
-    'body{padding:5px;font-family:"Microsoft YaHei",sans-serif;color:' + T.text + ';' +
-      'background:' + T.bg1 + ';border:1px solid ' + T.border + ';border-radius:10px}' +
-    '.item{height:34px;display:flex;align-items:center;padding:0 12px;border-radius:7px;' +
-      'font-size:13px;cursor:default;user-select:none;white-space:nowrap}' +
-    '.item:hover{background:' + hoverBg + ';color:' + T.accent + '}' +
-    '.item.danger:hover{background:rgba(239,68,68,.14);color:#ef4444}' +
+    'body{padding:5px;font:13px "Microsoft YaHei UI",sans-serif;color:' + T.menuText + ';' +
+      'background:' + T.menuBg + ';border:1px solid ' + T.border + ';border-radius:12px}' +
+    '.item{width:100%;height:34px;display:flex;align-items:center;padding:0 12px;border-radius:8px;' +
+      'border:0;font:inherit;color:inherit;background:none;cursor:default;user-select:none;white-space:nowrap}' +
+    '.item:hover,.item:focus-visible{background:' + hoverBg + '}' +
+    '.item:focus-visible{outline:2px solid ' + T.accent + ';outline-offset:-2px}' +
+    '.item.danger:hover,.item.danger:focus-visible{background:rgba(239,68,68,.12);color:' + (T.isDark ? '#ffaaa6' : '#b32532') + '}' +
     '.sep{height:1px;margin:3px 8px;background:' + T.border + '}' +
     '</style></head><body>' +
-    '<div class="item" data-action="show">显示启动器</div>' +
-    '<div class="item" data-action="new">新建游戏窗口</div>' +
-    '<div class="item" data-action="debug-center">调试中心</div>' +
+    '<button class="item" data-action="show">显示启动器</button>' +
+    '<button class="item" data-action="new">新建游戏窗口</button>' +
+    '<button class="item" data-action="debug-center">调试中心</button>' +
     '<div class="sep"></div>' +
-    '<div class="item danger" data-action="quit">退出</div>' +
+    '<button class="item danger" data-action="quit">退出</button>' +
     '<script>' +
     'const { ipcRenderer } = require("electron");' +
     'document.querySelectorAll(".item").forEach(function (el) {' +
@@ -6631,9 +7146,7 @@ ipcMain.on('open-debug-console', () => {
 ipcMain.on('open-settings-section', (event, section) => {
   try {
     if (!launcherWindow || launcherWindow.isDestroyed()) return;
-    if (launcherWindow.isMinimized()) launcherWindow.restore();
-    launcherWindow.show();
-    launcherWindow.focus();
+    showLauncherWindow();
     launcherWindow.webContents.send('open-settings', String(section || ''));
   } catch (e) { /* ignore */ }
 });
@@ -6843,18 +7356,21 @@ ipcMain.handle('repair-accounts', () => {
 ipcMain.on('add-account', (event, data) => {
   log('[IPC] 收到 add-account 请求: ' + JSON.stringify(data));
   addAccount(data.qq, data.password, data.windowName);
+  broadcastAccountsChanged();
   event.reply('accounts-update', accounts);
 });
 
 ipcMain.on('update-account', (event, data) => {
   log('[IPC] 收到 update-account 请求: ' + JSON.stringify(data));
-  updateAccount(data.id, data.qq, data.password, data.windowName);
+  updateAccount(data.id, data.qq, data.password, data.windowName, data.launchAll);
+  broadcastAccountsChanged();
   event.reply('accounts-update', accounts);
 });
 
 ipcMain.on('remove-account', (event, accountId) => {
   log('[IPC] 收到 remove-account 请求: ' + accountId);
   removeAccount(accountId);
+  broadcastAccountsChanged();
   event.reply('accounts-update', accounts);
 });
 
@@ -7265,6 +7781,12 @@ app.whenReady().then(async () => {
       }
     },
     onReport: (data) => {
+      receiveTheme(data.eventKey);
+      if (data.newsVersion && launcherWindow && !launcherWindow.isDestroyed()) {
+        launcherWindow.webContents.send('launcher-sync', {
+          bannerId: data.bannerId, newsVersion: data.newsVersion
+        }, online.getServerUrl());
+      }
       const remoteVersion = data && data.blocklistVersion;
       if (remoteVersion && remoteVersion !== blocklist.getVersion()) {
         blocklist.refresh().then(() => {
@@ -7296,8 +7818,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-announcements', async () => {
     const seenAt = Number(config.announcementsSeenAt) || 0;
     const data = await online.getJson('/api/announcements');
-    if (!data || typeof data !== 'object') return { ok: false, announcements: [], seenAt: seenAt };
-    return Object.assign({}, data, { ok: true, seenAt: seenAt });
+    if (!data || data.ok === false || !Array.isArray(data.announcements)) return { ok: false, announcements: [], seenAt: seenAt };
+    return Object.assign({}, data, { ok: true, seenAt: Number(config.announcementsSeenAt) || 0,
+      eventsUrl: data.newsVersion ? online.getServerUrl() : '' });
   });
 
   // 打开公告后标记已读：只增不减，避免回退导致老公告重新变成未读
@@ -7367,9 +7890,7 @@ app.whenReady().then(async () => {
           noLink: true
         }).then((r) => {
           if (r.response === 1 && launcherWindow && !launcherWindow.isDestroyed()) {
-            if (launcherWindow.isMinimized()) launcherWindow.restore();
-            launcherWindow.show();
-            launcherWindow.focus();
+            showLauncherWindow();
             launcherWindow.webContents.send('open-settings', 'perf');
           }
         }).catch(() => {});
@@ -7378,30 +7899,14 @@ app.whenReady().then(async () => {
   }
 
   
+  ipcMain.on('launcher-event-key', (event, key) => {
+    if (isLauncher(event)) receiveTheme(key);
+  });
   ipcMain.on('set-theme', (event, theme) => {
     theme = normalizeTheme(theme);
-    currentTheme = theme;
-    saveConfig();
-    log('主题已切换为: ' + theme);
-    
-    if (launcherWindow && !launcherWindow.isDestroyed()) {
-      launcherWindow.webContents.send('theme-changed', theme);
-      // 强制重绘，修复启动器隐藏后重新显示时主题不刷新的问题
-      try { launcherWindow.webContents.invalidate(); } catch (e) {}
-    }
-    
-    // 游戏窗口监听的是 theme-update，且加空值保护避免解构崩溃
-    const themeColors = getThemeColors();
-    gameWindows.forEach((gw) => {
-      if (gw && gw.win && !gw.win.isDestroyed()) {
-        gw.win.webContents.send('theme-update', themeColors);
-      }
-    });
-    const uiTheme = getUiTheme();
-    if (aoyiManagerWindow && !aoyiManagerWindow.isDestroyed()) {
-      try { aoyiManagerWindow.webContents.send('aoyi-theme', uiTheme); } catch (e) { /* ignore */ }
-    }
-    try { debugCenter.refreshTheme(uiTheme); } catch (e) { /* ignore */ }
+    if (THEMES[theme].event && availableTheme() !== theme) return;
+    if (!THEMES[theme].event) config.regularTheme = theme;
+    changeTheme(theme);
   });
 
   // 启动器自绘标题栏：最小化 / 关闭
@@ -7785,7 +8290,7 @@ app.whenReady().then(async () => {
     const scale = getUiScale();
     log('界面缩放已设为: ' + (config.uiScale === 0 ? ('自动（' + scale + 'x）') : (Math.round(scale * 100) + '%')));
     if (launcherWindow && !launcherWindow.isDestroyed()) {
-      applyUiScaleToWindow(launcherWindow, 360, 640);
+      applyLauncherSize(!!launcherWindow.__modern);
       try { launcherWindow.webContents.send('ui-scale-state', config.uiScale); } catch (e) { /* ignore */ }
     }
     gameWindows.forEach((gw) => {
@@ -8005,6 +8510,7 @@ app.whenReady().then(async () => {
       // guest 尚无 OS PID 也先同步身份；新进程由统一优先级入口补设。
       if (data.active) {
         entry.activeGuestId = wc.id;
+        roleHud.activate(wc);
       } else if (entry.activeGuestId === wc.id) entry.activeGuestId = null;
       applyProcessPriority();
     } catch (e) {}
@@ -8014,7 +8520,9 @@ app.whenReady().then(async () => {
   ipcMain.on('toggle-fullscreen', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {
-      win.setFullScreen(!win.isFullScreen());
+      const next = !win.isFullScreen();
+      if (win.__setFullscreen) win.__setFullscreen(next);
+      else win.setFullScreen(next);
     }
   });
 
@@ -8043,7 +8551,9 @@ app.whenReady().then(async () => {
       if (!gameWindows.some(g => g && g.win === win)) return;
       event2.preventDefault();
       if (input.isAutoRepeat) return;
-      win.setFullScreen(!win.isFullScreen());
+      const next = !win.isFullScreen();
+      if (win.__setFullscreen) win.__setFullscreen(next);
+      else win.setFullScreen(next);
     });
   });
   

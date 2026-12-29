@@ -350,5 +350,5 @@ async function runGoalExport(opts) {
   return { dir: dir, json: jsonPath, error: error, data: out };
 }
 
-module.exports = { runGoalExport, fmtMs, fmtSec, findServerName };
+module.exports = { runGoalExport, fmtMs, fmtSec, findServerName, parsePlayerInfo };
 

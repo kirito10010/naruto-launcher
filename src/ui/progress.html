@@ -1,47 +1,96 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; scrollbar-width: none; -ms-overflow-style: none; }
-  *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
-  html, body { overflow: hidden; background: #ffffff; }
+  :root {
+    --bg: #f7f8fa; --text: #202730; --secondary: #586474;
+    --accent: #08776d; --track: #dfe4ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191c21; --text: #f0f3f7; --secondary: #b0bac8;
+      --accent: #66dfca; --track: #39414c;
+    }
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { overflow: hidden; background: var(--bg); }
   body {
-    font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;
-    color: #2c3e50;
-    height: 100vh;
-    padding: 24px 26px;
+    font: 12.5px/18px 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    height: 100vh; padding: 0 24px;
     display: flex; flex-direction: column; justify-content: center;
     user-select: none;
   }
-  .title { font-size: 13.5px; color: #34495e; text-align: center; margin-bottom: 16px; }
-  .bar { height: 8px; background: #eef2f6; border-radius: 4px; overflow: hidden; }
+  header, .info { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  h1 { font-size: 15px; line-height: 22px; font-weight: 600; }
+  #pct { color: var(--accent); font-size: 19px; line-height: 24px; font-weight: 600; }
+  .bar {
+    flex: none; height: 8px; margin: 12px 0 9px;
+    background: var(--track); border-radius: 4px; overflow: hidden;
+  }
   .fill {
-    height: 100%; width: 0%; border-radius: 4px;
-    background: linear-gradient(90deg, #4a90d9, #357abd);
-    transition: width 0.25s ease;
+    height: 100%; width: 0; border-radius: inherit;
+    background: var(--accent); transition: width .2s ease-out;
   }
-  .info {
-    display: flex; justify-content: space-between; align-items: baseline;
-    margin-top: 10px; font-size: 12px; color: #7f8c8d;
+  .info { color: var(--secondary); }
+  .info span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #speed { flex: none; max-width: 38%; }
+  @media (max-height: 95px) {
+    .bar { margin: 6px 0; }
   }
-  .speed { color: #95a5a6; }
+  @media (prefers-reduced-motion: reduce) {
+    .fill { transition: none; }
+  }
 </style>
 </head>
 <body>
-  <div class="title">正在下载更新…</div>
-  <div class="bar"><div class="fill" id="fill"></div></div>
+  <header>
+    <h1 id="title">正在下载更新</h1>
+    <span id="pct">0%</span>
+  </header>
+  <div class="bar" id="bar" role="progressbar" aria-labelledby="title" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="fill" id="fill"></div>
+  </div>
   <div class="info">
-    <span id="pct">0% (0MB / 0MB)</span>
-    <span class="speed" id="speed">0 MB/s</span>
+    <span id="size">0 MB / —</span>
+    <span id="speed">— MB/s</span>
   </div>
 
 <script>
   const { ipcRenderer } = require('electron');
+  const bar = document.getElementById('bar');
+  const fill = document.getElementById('fill');
+  const pct = document.getElementById('pct');
+  const size = document.getElementById('size');
+  const speed = document.getElementById('speed');
+
+  function numeric(value) {
+    if (typeof value === 'string' && value.trim()) value = Number(value);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function formatMB(value) {
+    return value === null || value < 0 ? '—' : value.toFixed(2) + ' MB';
+  }
+
   ipcRenderer.on('update-progress', (e, d) => {
-    document.getElementById('fill').style.width = d.percent + '%';
-    document.getElementById('pct').textContent = d.percent + '% (' + d.downloaded + 'MB / ' + d.total + 'MB)';
-    document.getElementById('speed').textContent = d.speed + ' MB/s';
+    const data = d || {};
+    const percent = numeric(data.percent);
+    if (percent === null) {
+      fill.style.width = '0%';
+      pct.textContent = '—';
+      bar.removeAttribute('aria-valuenow');
+    } else {
+      const value = Math.max(0, Math.min(100, Math.round(percent)));
+      fill.style.width = pct.textContent = value + '%';
+      bar.setAttribute('aria-valuenow', value);
+    }
+    const total = numeric(data.total);
+    const rate = numeric(data.speed);
+    size.textContent = size.title = formatMB(numeric(data.downloaded)) + ' / ' + (total > 0 ? formatMB(total) : '—');
+    speed.textContent = speed.title = (rate !== null && rate >= 0 ? rate.toFixed(2) : '—') + ' MB/s';
   });
 </script>
 </body>

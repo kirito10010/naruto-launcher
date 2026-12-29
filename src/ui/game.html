@@ -6,8 +6,18 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; scrollbar-width: none; -ms-overflow-style: none; }
     *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
-    /* 去掉 Chromium 默认焦点环（跟随系统强调色，会残留成黄框） */
-    button:focus, button:focus-visible { outline: none; }
+    /* 工具栏内收焦点环，避免被标签滚动区裁切。 */
+    button:focus { outline: none; }
+    .toolbar :focus-visible, .tab-sidebar-add:focus-visible, .more-sidebar :focus-visible,
+    .account-sidebar button:focus-visible, .help-card :focus-visible, .add-account-actions button:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: -2px;
+    }
+    .more-sidebar input:focus-visible, .account-zone-select:focus-visible,
+    .account-oneclick-check input:focus-visible + .account-oneclick-box {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
     :root {
       --bg1: #ffffff;
       --bg2: #f0fdfa;
@@ -80,6 +90,9 @@
       color: var(--text);
       font-size: 13.5px;
       font-weight: 600;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
     .tbtn {
@@ -104,6 +117,7 @@
       color: var(--text);
     }
     body.fullscreen .toolbar { display: none; }
+    body.fullscreen { background: #000; }
     body.fullscreen .tab-sidebar { top: 0; height: var(--sideFullHeight); }
     body.fullscreen .account-sidebar { top: 0; height: var(--sideFullHeight); }
     body.fullscreen .more-sidebar { top: 0; height: var(--sideFullHeight); }
@@ -563,8 +577,8 @@
       cursor: pointer;
       -webkit-app-region: no-drag;
     }
-    .speed-select:focus { border-color: var(--accent); outline: none; }
-    .speed-select option { background: var(--menuBg); color: var(--menuText); }
+    .speed-select:focus { border-color: var(--accent); }
+    .speed-select option, .account-zone-select option { background: var(--menuBg); color: var(--menuText); }
     .win-ctrls {
       display: flex;
       gap: 2px;
@@ -636,13 +650,14 @@
       gap: 8px;
       font-size: 13px;
       font-weight: 700;
-      color: var(--accent);
+      color: var(--text);
       margin-bottom: 5px;
     }
     .help-desc {
       font-size: 12.5px;
       line-height: 1.65;
-      color: var(--sub);
+      color: var(--text);
+      opacity: .82;
       margin: 0 0 6px;
     }
     .help-kv {
@@ -656,6 +671,7 @@
     .help-kv kbd, .help-sec-title kbd {
       flex: 0 0 auto;
       min-width: 88px;
+      max-width: 50%;
       padding: 2px 7px;
       border-radius: 5px;
       border: 1px solid var(--border);
@@ -664,17 +680,17 @@
       font-family: Consolas, 'Microsoft YaHei', monospace;
       font-size: 11.5px;
       text-align: center;
-      white-space: nowrap;
+      white-space: normal;
     }
     .help-kv.fixed kbd {
       border-style: dashed;
-      color: var(--sub);
+      opacity: .8;
       background: transparent;
     }
     .help-fixed-tag {
       font-style: normal;
-      font-size: 10px;
-      color: var(--sub);
+      font-size: 11px;
+      color: var(--text);
       border: 1px solid var(--border);
       border-radius: 999px;
       padding: 0 5px;
@@ -948,19 +964,74 @@
     }
     .account-sidebar-tag {
       flex: 0 0 auto;
+      max-width: 40%;
       padding: 1px 6px;
       border: 1px solid var(--border);
       border-radius: 999px;
-      font-size: 10px;
-      color: var(--sub);
-      white-space: nowrap;
+      font-size: 11px;
+      color: var(--text);
     }
     .account-sidebar-qq {
       margin-top: 2px;
-      color: var(--sub);
-      font-size: 11px;
+      color: var(--text);
+      opacity: .8;
       letter-spacing: .2px;
     }
+    .account-sidebar-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .account-sidebar-meta .account-sidebar-qq { margin-top: 0; }
+    .account-sidebar-qq, .account-sidebar-tag, .account-zone-select, .mi-key {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .account-oneclick-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: 0 0 auto;
+      color: var(--text);
+      font-size: 11.5px;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .account-oneclick-check input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .account-oneclick-box {
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid var(--btnBorder);
+      background: var(--panelBg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .15s, border-color .15s;
+    }
+    .account-oneclick-box::after {
+      content: '';
+      width: 7px;
+      height: 4px;
+      border-left: 1.6px solid var(--accentText);
+      border-bottom: 1.6px solid var(--accentText);
+      transform: translateY(-1px) rotate(-45deg);
+      opacity: 0;
+    }
+    .account-oneclick-check input:checked + .account-oneclick-box {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .account-oneclick-check input:checked + .account-oneclick-box::after { opacity: 1; }
     .account-sidebar-status-dot {
       flex: 0 0 auto;
       width: 8px;
@@ -1071,6 +1142,7 @@
       box-shadow: 0 20px 60px rgba(0,0,0,0.28);
       zoom: var(--uiScale);
     }
+    .acc-tip, .help-card, .add-account-box, .mi-label { overflow-wrap: anywhere; }
     .add-account-box h3 {
       color: var(--text);
       font-size: 16px;
@@ -1089,7 +1161,8 @@
       outline: none;
     }
     .add-account-box input:focus {
-      border-color: var(--accent);
+      border-color: var(--text);
+      box-shadow: 0 0 0 3px var(--accentSoft2);
     }
     .add-account-box input::placeholder {
       color: var(--sub);
@@ -1115,7 +1188,7 @@
       background: rgba(128,128,128,.30);
     }
     .btn-confirm {
-      background: var(--panelBg);
+      background: var(--accentSoft2);
       color: var(--text);
       border: 1px solid var(--separator);
       font-weight: 600;
@@ -1132,108 +1205,123 @@
       font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
       -webkit-font-smoothing: antialiased;
     }
+    html.spring .toolbar { box-shadow: inset 0 -2px #d6a456; }
+    html.spring .tab.active { background: #951e27; color: #fff3ce; border-color: #d9a245; }
+    html.spring .tab.active::before { background: #ffc866; }
+    html.spring .tab.active .tab-close { color: inherit; }
+    html.newyear .toolbar {
+      background: linear-gradient(105deg, #fff7e7, #fffefd 53%, #e8f2fb);
+      border-bottom-color: #d3ab69;
+    }
+    html.newyear .tab.active {
+      color: #fff4db; background: #233d62; border-color: #c6a067;
+    }
+    html.newyear .tab.active::before { background: #ffca73; }
+    html.newyear .tab.active .tab-close { color: inherit; }
+    html.newyear .account-sidebar-header, html.newyear .tab-sidebar-header, html.newyear .more-sidebar-header {
+      background: #fff4df; border-bottom-color: #dec195;
+    }
     .toolbar {
       height: 46px;
       padding: 0 10px 0 12px;
-      background: linear-gradient(180deg, var(--toolbarGlass1), var(--toolbarGlass2));
-      -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
-      border-bottom: 1px solid var(--glassBorder);
-      box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 6px 20px var(--glassShadow);
+      background: linear-gradient(rgba(128,136,148,.06), rgba(128,136,148,.09)) var(--bg1);
+      border-bottom: 1px solid var(--separator);
     }
     .ttl { font-weight: 650; letter-spacing: .1px; }
-    .tbtn { border-radius: 50%; transition: background .18s, transform .18s; }
+    .tbtn { border-radius: 8px; transition: background .18s; }
     .tbtn:hover { background: var(--glassChip); }
+    .tbtn.active { box-shadow: inset 0 -2px var(--accent); }
     .tabs-list { padding: 0 4px; }
     .tab {
-      height: 30px; padding: 0 11px; border-radius: 11px;
+      height: 30px; padding: 0 11px; border-radius: 8px;
       transition: background .18s, border-color .18s, box-shadow .18s;
     }
-    .tab:hover { background: var(--glass); }
+    .tab:not(.active):not(:hover) > span:first-child { opacity: .8; }
+    .tab:hover { background: var(--glassChip); }
     .tab.active {
-      background: var(--glassStrong);
-      border-color: var(--glassBorder);
-      box-shadow: 0 2px 8px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+      background: var(--glassActive);
+      border-color: var(--separator);
+      box-shadow: 0 1px 3px var(--glassShadow);
     }
     .tab-add {
       border-radius: 50%; background: var(--glass); border-color: var(--glassBorder);
       box-shadow: 0 1px 4px var(--glassShadow);
     }
     .win-ctrls { gap: 3px; }
-    .win-ctrls .cbtn { width: 32px; height: 32px; border-radius: 50%; transition: background .18s; }
+    .win-ctrls .cbtn { width: 32px; height: 32px; border-radius: 8px; transition: background .18s; }
     .win-ctrls .cbtn:hover { background: var(--glassChip); }
-    .win-ctrls .cbtn.close:hover { background: #ff5f57; color: #fff; }
+    .win-ctrls .cbtn.close:hover { background: #c43640; color: #fff; }
     .tab-sidebar, .account-sidebar, .more-sidebar {
-      background: var(--sidebarGlass);
-      -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
-      border-color: var(--glassBorder);
+      background: linear-gradient(var(--sidebarGlass), var(--sidebarGlass)) var(--bg1);
+      border-color: var(--separator);
       transition: left .32s cubic-bezier(.2,.8,.2,1), right .32s cubic-bezier(.2,.8,.2,1);
     }
     .tab-sidebar { box-shadow: 12px 0 40px var(--glassShadowDeep), 1px 0 0 var(--glassHi) inset; }
     .account-sidebar { box-shadow: -12px 0 40px var(--glassShadowDeep), -1px 0 0 var(--glassHi) inset; }
     .more-sidebar { box-shadow: -16px 0 46px var(--glassShadowDeep), -1px 0 0 var(--glassHi) inset; }
-    .tab-sidebar-header, .account-sidebar-header, .more-sidebar-header { border-bottom-color: var(--glassBorder); }
     .more-sidebar-title { font-size: 14px; font-weight: 650; }
     .more-sidebar-close, .tab-sidebar-add, .account-sidebar-close {
       border-radius: 50%; background: var(--glassChip); color: var(--sub);
     }
     .more-sidebar-close:hover, .tab-sidebar-add:hover, .account-sidebar-close:hover { background: var(--glassChipHover); color: var(--text); }
     .more-sidebar-body { padding: 8px 12px 10px; }
-    .more-sec { margin: 12px 6px 6px; font-size: 11px; letter-spacing: .2px; }
+    .more-sec { margin: 12px 6px 6px; font-size: 12px; letter-spacing: .2px; color: var(--text); }
     .more-group {
       background: var(--glass);
-      border: 1px solid var(--glassBorder);
-      border-radius: 16px;
+      border: 1px solid var(--separator);
+      border-radius: 12px;
       padding: 6px;
       margin-bottom: 8px;
-      box-shadow: 0 4px 14px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+      box-shadow: 0 1px 3px var(--glassShadow);
     }
     .mi { min-height: 38px; border-radius: 11px; }
     .mi:hover { background: var(--glassChip); }
     .mi-icon {
       width: 24px; height: 24px; border-radius: 8px;
-      background: var(--glassStrong); color: var(--accent);
-      box-shadow: 0 1px 3px var(--glassShadow);
+      background: var(--hoverTint); color: var(--text);
     }
-    .mi-key { border: none; border-radius: 6px; background: var(--glassChip); padding: 2px 7px; }
+    .mi-key { border: none; border-radius: 6px; background: var(--glassChip); padding: 2px 7px; color: var(--text); }
     .seg { border-radius: 10px; background: var(--segTrack); padding: 2px; }
-    .seg button { border-radius: 8px; }
+    .seg button { border-radius: 8px; color: var(--text); }
+    .seg button:not(.active):hover { background: var(--glassChip); }
     .seg button.active { background: var(--segActive); box-shadow: 0 1px 4px var(--glassShadow); color: var(--text); }
     .more-speed-btns button {
       border-radius: 10px; background: var(--glass); border-color: var(--glassBorder);
     }
     .more-speed-btns button.active { background: var(--segActive); color: var(--text); box-shadow: 0 1px 4px var(--glassShadow); }
-    .value-pill { background: var(--glassChip); border: 1px solid var(--glassBorder); }
+    .value-pill { background: var(--glassChip); border: 1px solid var(--glassBorder); color: var(--text); }
+    .mi-key, .value-pill, .account-sidebar-qq { font-size: 11.5px; font-variant-numeric: tabular-nums; }
     .mini-switch { background: var(--glassChipHover); }
     .tab-sidebar-item, .account-sidebar-item {
-      border-radius: 16px;
+      border-radius: 12px;
       background: var(--glass);
-      border: 1px solid var(--glassBorder);
-      box-shadow: 0 4px 14px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+      border: 1px solid var(--separator);
+      box-shadow: 0 1px 3px var(--glassShadow);
       transition: transform .18s, box-shadow .18s, background .18s, border-color .18s;
     }
     .tab-sidebar-item:hover, .account-sidebar-item:hover {
       background: var(--glassStrong);
       transform: translateY(-1px);
-      box-shadow: 0 8px 20px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+      border-color: var(--btnBorder);
+      box-shadow: 0 2px 6px var(--glassShadow);
     }
     .tab-sidebar-item.active {
       background: var(--glassActive);
-      border-color: var(--glassBorder);
-      box-shadow: 0 6px 18px var(--glassShadow), 0 1px 0 var(--glassHi) inset;
+      border-color: var(--btnBorder);
+      box-shadow: 0 1px 3px var(--glassShadow);
     }
     .account-sidebar-item { padding: 13px; margin-bottom: 9px; }
     .account-sidebar-action-btn { border-radius: 999px; height: 28px; background: var(--glassChip); }
     .account-sidebar-action-btn:hover { background: var(--glassChipHover); }
-    .account-sidebar-action-btn.open { background: var(--accentSoft2); color: var(--accent); }
-    .account-sidebar-action-btn.open:hover { background: var(--accentSoft2); filter: brightness(.97); }
-    .account-sidebar-action-btn.delete:hover { background: rgba(255,59,48,.14); color: #ff3b30; }
+    .account-sidebar-action-btn.open { background: var(--accentSoft); color: var(--text); }
+    .account-sidebar-action-btn.open:hover { background: var(--accentSoft2); filter: none; }
+    .account-sidebar-action-btn.delete:hover { background: #c43640; color: #fff; }
     .account-sidebar-head .account-zone-select { font-size: 13px; }
     .help-mask { background: var(--overlayMask); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
     .help-card {
-      border-radius: 24px; background: var(--helpGlass);
-      -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
-      border: 1px solid var(--glassBorder);
-      box-shadow: 0 24px 70px var(--glassShadowDeep);
+      border-radius: 14px; background: var(--bg1);
+      border: 1px solid var(--separator);
+      box-shadow: 0 12px 36px var(--glassShadowDeep);
     }
     /* 全局悬浮提示：角落小胶囊，淡入淡出带位移，不打断游戏、不抢焦点 */
     .hud-toast {
@@ -1312,7 +1400,7 @@
   <div class="account-sidebar" id="account-sidebar">
     <div class="account-sidebar-header">
       <h3>账号列表</h3>
-      <button class="account-sidebar-btn account-sidebar-launch-all" id="accountLaunchAll" title="一键启动全部">一键启动</button>
+      <button class="account-sidebar-btn account-sidebar-launch-all" id="accountLaunchAll" title="一键启动已勾选账号">一键启动</button>
       <button class="account-sidebar-btn account-sidebar-add" id="accountSidebarAdd" title="添加账号">+</button>
       <button class="account-sidebar-btn account-sidebar-close" id="accountSidebarClose" title="关闭">×</button>
     </div>
@@ -1585,9 +1673,10 @@
 
 
 
-    // QQ 游戏大厅入口：失败退避重试与临时回退（只对 app_frame 入口生效）
+    // QQ 游戏大厅入口：失败退避重试（保持大厅入口，不自动跳到官网）
     const HALL_REFERER = 'https://minigame.qq.com/';
-    const HALL_MAX_TRIES = 3;      // 初次之外最多重试 3 次
+    const HALL_MAX_TRIES = 3;      // 初次之外最多快速重试 3 次
+    const HALL_SLOW_RETRY_MS = 8000; // 快速重试用完后保持大厅入口慢速重试
     const HALL_GRACE_MS = 15000;   // 首轮加载 / 重定向观察窗口
     const HALL_FAIL_RE = /\b403\b|Forbidden|访问受限|禁止访问|没有访问权限|无法访问此网站|网页无法访问|ERR_[A-Z_]+/i;
     const HALL_CRITICAL_RE = /qqgame_app_frame\.js|qqgame_api\.js|app_white_list\.js|openplat_sec\.js|alert\.js/i;
@@ -1673,6 +1762,10 @@
       launchAllAccounts: function() {
         ipcRenderer.send('launch-all-accounts-window');
       },
+      // 设置账号是否参与一键启动
+      setAccountLaunchAll: function(accountId, enabled) {
+        ipcRenderer.send('update-account', { id: accountId, launchAll: !!enabled });
+      },
       // 应用账号凭证（把 cookie 写回分区）
       applyCredential: function(partition, credential) {
         return ipcRenderer.invoke('apply-credential', partition, credential);
@@ -1720,10 +1813,14 @@
       refreshPage: function() {
         var tab = tabs.find(function(t) { return t.id === activeTabId; });
         if (!tab || !tab._webview) return;
-        // 临时回退官网后，F5 先重试大厅入口
-        if (tab._hallPreferred && tab._hallFallback) {
-          retryHallNow(tab);
-          return;
+        // 当前还停在大厅入口/官网登录页时，F5 先重试大厅入口
+        if (tab._hallPreferred) {
+          let cur = '';
+          try { cur = tab._webview.getURL() || ''; } catch (e) {}
+          if (tab._hallFallback || isDefaultEntryUrl(cur)) {
+            retryHallNow(tab);
+            return;
+          }
         }
         tab._manualRefresh = true;
         try {
@@ -1991,15 +2088,20 @@
       if (tab._hallRetryTimer) return;   // 已有重试在排队
       clearTimeout(tab._hallProbeTimer);
       tab._hallProbeTimer = null;
+      let delay;
       if (tab._hallTries >= HALL_MAX_TRIES) {
-        fallbackToOfficial(tab, reason);
-        return;
+        // 不自动切官网：选了大厅就一直保持大厅入口，慢速继续重试
+        showHallFallbackBanner(tab);
+        delay = HALL_SLOW_RETRY_MS + Math.floor(Math.random() * 1000);
+        window.gameAPI.debugLog('warn', 'load',
+          'QQ游戏大厅入口仍不可用（' + reason + '），' + delay + 'ms 后继续重试（保持大厅入口）');
+      } else {
+        tab._hallTries++;
+        const base = [1500, 3000, 6000][tab._hallTries - 1] || 6000;
+        delay = base + Math.floor(Math.random() * 400);   // 抖动，避免多标签同时重试
+        window.gameAPI.debugLog('warn', 'load',
+          'QQ游戏大厅入口失败（' + reason + '），' + delay + 'ms 后第 ' + tab._hallTries + ' 次重试');
       }
-      tab._hallTries++;
-      const base = [1500, 3000, 6000][tab._hallTries - 1] || 6000;
-      const delay = base + Math.floor(Math.random() * 400);   // 抖动，避免多标签同时重试
-      window.gameAPI.debugLog('warn', 'load',
-        'QQ游戏大厅入口失败（' + reason + '），' + delay + 'ms 后第 ' + tab._hallTries + ' 次重试');
       const wv = tab._webview;
       const token = tab._hallAttemptToken;
       tab._hallRetryTimer = setTimeout(function () {
@@ -2011,25 +2113,13 @@
       }, delay);
     }
 
-    function fallbackToOfficial(tab, reason) {
-      if (!tab || !tab._webview) return;
-      clearHallTimers(tab);
-      tab._hallAttemptToken = (tab._hallAttemptToken || 0) + 1;
-      tab._hallFallback = true;
-      window.gameAPI.debugLog('warn', 'load',
-        'QQ游戏大厅入口连续失败（' + reason + '），临时回退官网；可点提示或 F5 重试大厅');
-      try {
-        const p = tab._webview.loadURL('https://huoying.qq.com/');
-        if (p && typeof p.catch === 'function') p.catch(function () {});
-      } catch (e) {}
-      showHallFallbackBanner(tab);
-    }
-
     function retryHallNow(tab) {
       if (!tab || !tab._webview || !tab._hallPreferred) return;
       clearHallTimers(tab);
       tab._hallFallback = false;
       tab._hallTries = 0;
+      tab._hallBannerDismissed = false;
+      tab._hallBannerShown = false;
       hideHallFallbackBanner(tab);
       loadHallEntry(tab, true);
     }
@@ -2076,6 +2166,8 @@
       tab._hallAttemptToken = (tab._hallAttemptToken || 0) + 1; // 已在途的旧探测不再覆盖成功
       tab._hallTries = 0;
       tab._hallFallback = false;
+      tab._hallBannerDismissed = false;
+      tab._hallBannerShown = false;
       hideHallFallbackBanner(tab);
     }
 
@@ -2370,6 +2462,25 @@
       return tab;
     }
 
+    // 启动器打开游戏窗口时默认创建的登录/入口页：从账号列表启动账号后，
+    // 如果它还没进入游戏就关掉，避免多余页面一直留在后台。
+    function isDefaultEntryUrl(url) {
+      const u = String(url || '');
+      if (!u || u === 'about:blank') return true;
+      return isLoginPage(u) || isOfficialHomeUrl(u) || /social_hall\/app_frame/i.test(u);
+    }
+
+    function closeUnusedDefaultTab(exceptTabId) {
+      tabs.slice().forEach(function (tab) {
+        if (!tab || tab.id === exceptTabId || !tab._isDefaultTab) return;
+        if (tab._account || tab._pendingAccount) return;
+        let url = '';
+        try { url = tab._webview ? (tab._webview.getURL() || '') : ''; } catch (e) {}
+        if (!isDefaultEntryUrl(url)) return;
+        removeTab(tab.id);
+      });
+    }
+
     // 移除标签
     function removeTab(tabId) {
       const idx = tabs.findIndex(t => t.id === tabId);
@@ -2492,24 +2603,24 @@
     }
 
     function showHallFallbackBanner(tab) {
-      if (!tab) return;
-      hideHallFallbackBanner(tab);
+      if (!tab || tab._hallBanner || tab._hallBannerDismissed || tab._hallBannerShown) return;
+      tab._hallBannerShown = true;
       var el = document.createElement('div');
       el.className = 'hall-fallback-banner';
       el.innerHTML =
-        '<span>QQ 游戏大厅入口暂时不可用，已临时使用官网</span>' +
-        '<button data-act="retry">重试大厅</button>' +
+        '<span>QQ 游戏大厅入口暂时不可用，正在保持大厅入口重试</span>' +
+        '<button data-act="retry">立即重试</button>' +
         '<button data-act="close" title="关闭">\u00d7</button>';
       el.addEventListener('click', function (e) {
         var btn = e.target.closest('[data-act]');
         if (!btn) return;
         if (btn.getAttribute('data-act') === 'retry') retryHallNow(tab);
-        else hideHallFallbackBanner(tab);
+        else { tab._hallBannerDismissed = true; hideHallFallbackBanner(tab); }
       });
       container.appendChild(el);
       tab._hallBanner = el;
       updateHallFallbackBannerVisibility();
-      tab._hallBannerTimer = setTimeout(function () { hideHallFallbackBanner(tab); }, 20000);
+      tab._hallBannerTimer = setTimeout(function () { hideHallFallbackBanner(tab); }, 30000);
     }
 
     function showGuestCrashOverlay(tab, reason, detail) {
@@ -3087,7 +3198,7 @@
     function bindAccountDrag(el, account) {
       if (!account || account.id === undefined || account.id === null) return;
       // 按钮 / 下拉框不参与拖拽，避免影响点击和选择区服
-      bindPointerDrag(el, 'button, select, input, textarea, a', function (el, e) {
+      bindPointerDrag(el, 'button, select, input, textarea, a, .account-oneclick-check', function (el, e) {
         const r = getVisualRect(el);
         const li = dragListInfo(el);
         dragState = {
@@ -3185,9 +3296,12 @@
         const selectedKey = selected ? accountZoneKey(selected) : '';
         const st = zoneCredStatus(selected);
         const zoneName = selected ? accountZoneName(selected) : '';
-        const title = zoneName || a.windowName || '未选区服';
-        const tag = (a.windowName && a.windowName !== a.qq && a.windowName !== zoneName) ? a.windowName : '';
+        const autoName = a.roleZone === lastKey ? a.roleName : '';
+        const name = a.windowName || autoName;
+        const title = zoneName || name || '未选区服';
+        const tag = (name && name !== a.qq && name !== title) ? name : '';
         const aid = String(a.id);
+        const oneClick = a.launchAll !== false;
         let titleHtml;
         if (zones.length > 1) {
           titleHtml = '<select class="account-zone-select" data-account-id="' + escapeHtml(aid) + '" title="选择区服">' +
@@ -3208,7 +3322,14 @@
             (tag ? '<span class="account-sidebar-tag">' + escapeHtml(tag) + '</span>' : '') +
             '<span class="account-sidebar-status-dot ' + st.cls + '" data-tip="' + escapeHtml(st.title) + '" aria-label="' + escapeHtml(st.title) + '"></span>' +
           '</div>' +
-          '<div class="account-sidebar-qq">' + escapeHtml(a.qq) + '</div>' +
+          '<div class="account-sidebar-meta">' +
+            '<span class="account-sidebar-qq">' + escapeHtml(a.qq) + '</span>' +
+            '<label class="account-oneclick-check" title="参与一键启动">' +
+              '<input type="checkbox" data-oneclick-id="' + escapeHtml(aid) + '"' + (oneClick ? ' checked' : '') + '>' +
+              '<span class="account-oneclick-box"></span>' +
+              '<span>一键</span>' +
+            '</label>' +
+          '</div>' +
           '<div class="account-sidebar-actions">' +
             '<button class="account-sidebar-action-btn open" data-open-id="' + escapeHtml(aid) + '" data-open-zone="' + escapeHtml(selectedKey) + '">进入</button>' +
             clearBtn +
@@ -3239,7 +3360,7 @@
           '<h3>' + escapeHtml(title) + '</h3>' +
           '<input class="modal-qq-input" placeholder="QQ号/邮箱" />' +
           '<input class="modal-pwd-input" type="password" placeholder="密码（可选）" />' +
-          '<input class="modal-winname-input" placeholder="窗口名（可选）" />' +
+          '<input class="modal-winname-input" placeholder="账号备注（留空自动使用角色名）" />' +
           '<div class="add-account-actions">' +
             '<button class="btn-cancel" id="modalCancel">取消</button>' +
             '<button class="btn-confirm" id="modalSave">保存</button>' +
@@ -3253,6 +3374,7 @@
 
       if (qq) qqInput.value = qq;
       if (windowName) winNameInput.value = windowName;
+      if (options.roleName) winNameInput.placeholder = '自动：' + options.roleName;
       pwdInput.placeholder = hasPassword ? '已保存密码（留空不修改）' : '密码（可选）';
       if (hasPassword) pwdInput.title = '已保存密码，留空不会修改';
 
@@ -3301,6 +3423,7 @@
         qq: account.qq,
         hasPassword: !!account.qqPwd,
         windowName: account.windowName,
+        roleName: account.roleZone === String(account.lastZoneId) ? account.roleName : '',
         onConfirm: (qqInput, pwdInput, winNameInput, close) => {
           const newQq = qqInput.value.trim();
           const newPwd = pwdInput.value;
@@ -3614,6 +3737,11 @@
     document.getElementById('accountSidebarAdd').addEventListener('click', showNewAccountModal);
 
     document.getElementById('accountLaunchAll').addEventListener('click', () => {
+      const selected = accounts.filter(a => a.qq && a.launchAll !== false);
+      if (!selected.length) {
+        showHudToast('请先勾选要一键启动的账号');
+        return;
+      }
       window.gameAPI.launchAllAccounts();
     });
 
@@ -3658,6 +3786,7 @@
       const target = e.target;
       // 拖动松手后浏览器可能补发 click：抑制，避免把别的账号注入当前标签
       if (Date.now() - dragEndedAt < 250) return;
+      if (target.closest('.account-oneclick-check')) return;
 
       if (target.classList.contains('open') || target.closest('.open')) {
         const btn = target.classList.contains('open') ? target : target.closest('.open');
@@ -3697,6 +3826,16 @@
     });
 
     document.getElementById('account-sidebar-list').addEventListener('change', (e) => {
+      const oneClick = e.target.closest('.account-oneclick-check input');
+      if (oneClick) {
+        const accountId = oneClick.dataset.oneclickId;
+        const acc = accounts.find(a => String(a.id) === String(accountId));
+        if (acc) {
+          acc.launchAll = !!oneClick.checked;
+          try { window.gameAPI.setAccountLaunchAll(accountId, !!oneClick.checked); } catch (err) {}
+        }
+        return;
+      }
       const sel = e.target.closest('.account-zone-select');
       if (!sel) return;
       const accountId = sel.dataset.accountId;
@@ -3792,12 +3931,10 @@
     });
 
     ipcRenderer.on('fullscreen-changed', (event, on) => {
-      const was = lastFullscreenState;
       lastFullscreenState = !!on;
       document.body.classList.toggle('fullscreen', !!on);
       applyUiScaleVars();
       syncGuestResize();
-      if (was !== null && was !== !!on) showHudToast(on ? '已进入全屏' : '已退出全屏');
     });
 
     // 最大化 ≠ 全屏：最大化保留工具栏、任务栏可见；全屏才隐藏工具栏
@@ -3857,7 +3994,16 @@
         const zoneName = cred && (cred.zone_name || cred.zone_id);
         initialName = accountTabName(initialAccount, zoneName);
       }
-      addTab(initialName, initialAccount);
+      const initialTab = addTab(initialName, initialAccount);
+      if (!initialAccount && initialTab) initialTab._isDefaultTab = true;
+      // 首页快捷入口沿用游戏内的操作和校验。
+      const request = data.homeAction;
+      if (request) {
+        const target = accounts.find(a => a.id === request.id);
+        if (request.action === 'multi') document.getElementById('accountLaunchAll').click();
+        if (request.action === 'enter' && target) window.gameAPI.launchAccount(target.id, target.lastZoneId);
+        data.homeAction = null;
+      }
     });
 
     ipcRenderer.on('shortcuts-state', (event, list) => {
@@ -3907,7 +4053,8 @@
       // 自动保存的凭证账号没有密码就进不去。
       const cred = account && account.credential;
       const zoneName = cred && (cred.zone_name || cred.zone_id);
-      addTab(accountTabName(account, zoneName), account);
+      const newTab = addTab(accountTabName(account, zoneName), account);
+      closeUnusedDefaultTab(newTab && newTab.id);
     });
 
     ipcRenderer.on('blocklist-update', (event, entries) => setBlocklist(entries));
@@ -4167,6 +4314,8 @@
     function applyTheme(c) {
       if (!c) return;
       const root = document.documentElement;
+      root.classList.toggle('newyear', c.newyear === true);
+      root.classList.toggle('spring', c.spring === true);
       root.style.setProperty('--bg1', c.bg1);
       root.style.setProperty('--bg2', c.bg2);
       root.style.setProperty('--border', c.border);

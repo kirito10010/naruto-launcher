@@ -14,6 +14,29 @@
     if (q === 'low' || q === 'medium' || q === 'high') QUALITY = q;
   } catch (e) { /* 非 Electron 环境忽略 */ }
 
+  // The game's own support panel receives the display name. Don't open it
+  // ourselves, and preserve the original callback's arguments and return value.
+  if (ipcRenderer && location.origin === 'https://game.huoying.qq.com' && location.pathname === '/main.html') {
+    function observeRole() {
+      var original = window.showBangBang;
+      if (typeof original !== 'function' || original.__reportsRole) return;
+      function showPanel(qq, serverId, name) {
+        try {
+          if (typeof name === 'string' && name.length <= 240 &&
+              String(serverId) === new URL(location.href).searchParams.get('sServerID')) {
+            var display = /%[0-9a-f]{2}/i.test(name) ? decodeURIComponent(name) : name;
+            ipcRenderer.send('game-role-display', {uin:String(qq), serId:String(serverId), roleName:display});
+          }
+        } catch (_) { /* failure to report must not prevent the panel opening */ }
+        return original.apply(this, arguments);
+      }
+      showPanel.__reportsRole = true;
+      window.showBangBang = showPanel;
+    }
+    document.addEventListener('DOMContentLoaded', observeRole, {once:true});
+    window.addEventListener('load', observeRole, {once:true});
+  }
+
   var sentReasons = {};
   // 给自动化测试 / 现场排查留的探针：这个 frame 的 preload 有没有跑、跑的是哪个画质
   try { window.__flashTuneQuality = QUALITY; } catch (e0) { /* ignore */ }

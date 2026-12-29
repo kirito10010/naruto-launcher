@@ -10,6 +10,14 @@ directories:
 files:
   - "**/*"
 
+extraResources:
+  - from: ../images
+    to: images
+    filter:
+      - banners.json
+      - "*.png"
+      - "!mini-arcade-v1.png"
+
 # 用 zip：解压后双击 HYOL-OnlineServer.exe 即可运行（portable 单文件在本机测试无法启动，改用 zip）
 win:
   target: zip

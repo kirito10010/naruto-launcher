@@ -1,0 +1,265 @@
+/* The illustration takes only the free space between the two groups. */
+body:not(.wide) .classic-scene {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: -12px -16px;
+  pointer-events: none;
+  background: var(--scenery, none) center / contain no-repeat;
+  opacity: .44;
+  -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 68%, transparent 100%);
+}
+body:not(.wide).dark-news .classic-scene { opacity: .59; }
+body:not(.wide) .bottombar {
+  background: var(--ribbon, none) 53% center / 146px auto no-repeat,
+    linear-gradient(180deg, transparent, var(--glass));
+}
+body:not(.wide) #sheet .sec-title::before {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+  background: var(--motif, none) center / contain no-repeat;
+}
+body:not(.wide) #sheet .theme-card {
+  height: 52px;
+  border-radius: 12px;
+}
+body:not(.wide) #sheet .theme-card::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: calc(50% - 10px);
+  width: 20px;
+  height: 20px;
+  background: var(--sample-motif, none) center / contain no-repeat;
+}
+body:not(.wide) #sheet .theme-card span { font-size: 11px; bottom: 5px; }
+body:not(.wide) #sheet .theme-card.active::after {
+  top: -4px;
+  right: -4px;
+  background: var(--ink, var(--accent));
+  color: var(--surface, var(--accentText));
+}
+body:not(.wide) #sheet .theme-card:hover { border-color: var(--sample-accent); }
+body:not(.wide) #sheet .theme-card:focus-visible,
+body:not(.wide) #sheet #activityChoice:focus-visible {
+  outline: 2px solid var(--ink, var(--accent));
+  outline-offset: 2px;
+}
+
+/* Keep the fireworks between the two-line caption and the selection mark. */
+body:not(.wide) #sheet #activityChoice:not([hidden]) {
+  display: grid;
+  grid-template-columns: max-content 1fr 18px;
+  grid-template-rows: 16px 21px;
+  align-content: center;
+  gap: 2px 8px;
+  height: 64px;
+  padding: 0 12px;
+  text-align: left;
+  border-radius: 12px;
+}
+body:not(.wide) #sheet #activityChoice span {
+  grid-area: 1 / 1;
+  padding: 0;
+  border: 0;
+  color: #ffdc95;
+  font-size: 11px;
+}
+body:not(.wide) #sheet #activityChoice strong { grid-area: 2 / 1; }
+body:not(.wide) #sheet #activityChoice::before {
+  content: '';
+  grid-area: 1 / 2 / 3;
+  height: 60px;
+  background: var(--offer-art, var(--fireworks, none)) 89% center / auto 100% no-repeat;
+}
+body:not(.wide) #sheet #activityChoice.active::after {
+  grid-area: 1 / 3 / 3;
+  text-align: center;
+}
+
+body:not(.wide)[data-theme="spring"] {
+  background: linear-gradient(159deg,#761421,#ae3128 46%,#831e27 68%,#591825);
+}
+body:not(.wide)[data-theme="spring"] .classic-scene {
+  opacity: 1; margin-block: -17px;
+  -webkit-mask-image: linear-gradient(90deg, transparent 5%, black 25%, black 75%, transparent 95%);
+}
+body:not(.wide)[data-theme="spring"] .game-card {
+  background: linear-gradient(115deg,#fffdf8,#fff1d3);
+  border-color: #fac576; box-shadow: inset 0 0 0 2px #fff8e2, 0 4px 14px #51142650;
+}
+body:not(.wide)[data-theme="spring"] .gc-go { color: #a62526; opacity: 1; }
+body:not(.wide)[data-theme="spring"] .pill,
+body:not(.wide)[data-theme="spring"] .settings-btn {
+  background: #721b24; color: #ffedbd; border: 1px solid #edbc70a6;
+}
+body:not(.wide)[data-theme="spring"] .pill:hover,
+body:not(.wide)[data-theme="spring"] .settings-btn:hover { background: #9c2a27; }
+body:not(.wide)[data-theme="spring"] .bottombar { background: #621423; border-color: #ffda805c; }
+body:not(.wide)[data-theme="spring"] .bottombar::before {
+  content: '木叶灯市'; position: absolute; left: 50%; transform: translateX(-50%);
+  font-size: 13px; color: #ffe197; pointer-events: none;
+}
+body:not(.wide)[data-theme="spring"] .ver { color: #ffefc8; }
+body:not(.wide)[data-theme="spring"] #sheet .sheet-head {
+  background: var(--ribbon) 62% center / 168px auto no-repeat;
+}
+body:not(.wide)[data-theme="newyear"] {
+  background: linear-gradient(#10203c, #284a79 44%, #365d90 57%, #102645 71%);
+}
+body:not(.wide)[data-theme="newyear"] .classic-scene {
+  position: relative;
+  overflow: hidden;
+  margin-block: -18px;
+  opacity: 1;
+  -webkit-mask-image: linear-gradient(90deg, transparent 7%, black 19%, black 81%, transparent 93%);
+}
+body:not(.wide)[data-theme="newyear"] .game-card {
+  background: linear-gradient(120deg, #fffaf0, #f3f8ff 64%, #deebfc);
+  border-color: #edcc90;
+  box-shadow: inset 0 0 0 2px #ffffffbd, 0 5px 14px #0c1e3840;
+}
+body:not(.wide)[data-theme="newyear"] .game-card:hover { border-color: #fff2bc; }
+body:not(.wide)[data-theme="newyear"] .gc-go { color: #855d21; opacity: 1; }
+body:not(.wide)[data-theme="newyear"] .gc-sub { color: #466081; }
+body:not(.wide)[data-theme="newyear"] .pill,
+body:not(.wide)[data-theme="newyear"] .settings-btn {
+  background: linear-gradient(130deg, #2b4b77, #1c3459);
+  color: #ffedc7;
+  border: 1px solid #dfbd808f;
+  box-shadow: inset 0 1px #ffffff1c;
+}
+body:not(.wide)[data-theme="newyear"] .pill:hover,
+body:not(.wide)[data-theme="newyear"] .settings-btn:hover {
+  background: #335b8b;
+  border-color: #ffdf9f;
+}
+body:not(.wide)[data-theme="newyear"] .bottombar { border-color: #dfbd8066; background: #101f39; }
+body:not(.wide)[data-theme="newyear"] .bottombar::before,
+body:not(.wide)[data-theme="newyear"] .bottombar::after {
+  position: absolute;
+  pointer-events: none;
+}
+body:not(.wide)[data-theme="newyear"] .bottombar::before {
+  content: '木叶迎新';
+  left: 50%;
+  transform: translateX(-50%);
+  padding-left: 22px;
+  color: #ffdb91;
+  font-size: 13px;
+}
+body:not(.wide)[data-theme="newyear"] .bottombar::after {
+  content: '';
+  left: calc(50% - 37px);
+  width: 16px;
+  height: 16px;
+  background: #ffdb91;
+  -webkit-mask: var(--motif) center / contain no-repeat;
+}
+body:not(.wide)[data-theme="newyear"] .ver { color: #d2e5ff; }
+body:not(.wide)[data-theme="newyear"] #sheet {
+  background: linear-gradient(#fff9ed, #edf4fe 160px, #f5f8fc);
+  border-color: #dfba77;
+  --sub: #4c617e;
+  --glass: #fff;
+}
+body:not(.wide)[data-theme="newyear"] #sheet .sheet-head {
+  background: var(--ribbon, none) 62% center / 168px auto no-repeat;
+}
+body:not(.wide)[data-theme="newyear"] #sheet .sec-title::before {
+  background: #ad7926;
+  -webkit-mask: var(--motif) center / contain no-repeat;
+}
+
+#btnBanPanel svg, #btnBanClose svg { width: 16px; height: 16px; vertical-align: middle; }
+body:not(.wide) #banMask { background: #08152780; }
+body:not(.wide) #banCard {
+  width: min(328px, 100vw - 32px);
+  max-height: calc(100vh - 36px);
+  padding: 16px 18px 18px;
+  background: var(--surface, var(--menuBg));
+  border: 1px solid var(--divider, var(--border));
+  border-radius: 20px;
+  box-shadow: 0 16px 48px #08152740;
+}
+body:not(.wide) #banCard > * { flex-shrink: 0; }
+body:not(.wide) #banCard .help-head { margin-bottom: 14px; }
+body:not(.wide) #banTitle { font-size: 16px; }
+body:not(.wide) #banCard .ban-tabs {
+  padding: 4px;
+  gap: 4px;
+  border-radius: 11px;
+  background: var(--tint, var(--chip));
+}
+body:not(.wide) #banCard .ban-tab {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  padding: 8px 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--secondary, var(--sub));
+}
+body:not(.wide) #banCard .ban-tab:hover { color: var(--text); }
+body:not(.wide) #banCard .ban-tab.active {
+  background: var(--surface, var(--menuBg));
+  color: var(--ink, var(--text));
+  box-shadow: 0 1px 5px #12274125;
+}
+body:not(.wide) #banHint { color: var(--secondary, var(--sub)); margin: 0; font-size: 12px; }
+body:not(.wide) #banCard .ban-field { margin-top: 14px; }
+body:not(.wide) #banCard label {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+body:not(.wide) #banCard .ban-input,
+body:not(.wide) #banCard .ban-contact-row {
+  height: 38px;
+  min-width: 0;
+  font-size: 13px;
+  background: var(--field-bg, var(--panel));
+  border: 1px solid var(--field-border, var(--border));
+  border-radius: 8px;
+}
+body:not(.wide) #banCard .ban-contact-note { display: none; }
+body:not(.wide) #banCard .ban-contact-row { gap: 0; align-items: center; }
+body:not(.wide) #banCard .ban-contact-row .ban-input {
+  height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+body:not(.wide) #banCard #banContactType {
+  height: 22px;
+  padding: 0 4px 0 8px;
+  cursor: pointer;
+  border-right: 1px solid var(--field-border, var(--border));
+}
+body:not(.wide) #banContactType option { background: var(--surface, var(--menuBg)); }
+body:not(.wide) #banCard .ban-field > .ban-input:focus,
+body:not(.wide) #banCard .ban-contact-row:focus-within {
+  border-color: var(--action, var(--accent));
+  box-shadow: 0 0 0 3px var(--accentSoft);
+}
+body:not(.wide) #banCard button:focus-visible {
+  outline: 2px solid var(--action, var(--accent));
+  outline-offset: 2px;
+}
+body:not(.wide) #banSubmit {
+  margin-top: 20px;
+  height: 40px;
+  font-size: 14px;
+  color: var(--accentText);
+  background: var(--ink, var(--accent));
+  box-shadow: none;
+}
+body:not(.wide) #banSubmit:not(:disabled):hover { filter: brightness(1.1); }
+body:not(.wide) #banMsg { text-align: center; }
+body:not(.wide) #banMsg:empty { display: none; }
+body:not(.wide).dark-news #banMsg.err { color: #ffaaaa; }
+body:not(.wide).dark-news #banMsg.ok { color: #7ce3c3; }
+body:not(.wide).dark-news #banCard input::placeholder { color: #a3adba; }

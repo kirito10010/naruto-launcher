@@ -6,41 +6,39 @@
 <title>火影OL 管理后台</title>
 <style>
   :root {
-    --bg: #edf5f6;
+    --bg: #f6f8fa;
     --surface: #ffffff;
-    --surface2: #f7fbfc;
-    --line: #e2edf1;
-    --line-strong: #d3e2e8;
-    --text: #17262e;
-    --sub: #71848f;
-    --muted: #9aabb4;
-    --accent: #0e9f94;
-    --accent2: #2bc7b8;
-    --accentSoft: #e7f8f6;
-    --accentLine: #b9ece5;
+    --surface2: #f5f7fa;
+    --line: #e4e9ed;
+    --line-strong: #cbd4db;
+    --text: #182939;
+    --sub: #53677a;
+    --muted: #687b8b;
+    --accent: #00766b;
+    --accentSoft: #dcf3ed;
+    --fire: #e67836;
+    --mini: #5475cf;
     --danger: #d64b4b;
     --dangerSoft: #fdeeee;
     --dangerLine: #f6caca;
     --warn: #b45309;
     --warnSoft: #fff4dc;
-    --shadow: 0 10px 30px rgba(18, 46, 56, 0.07);
-    --shadow-sm: 0 3px 10px rgba(18, 46, 56, 0.05);
-    --radius: 16px;
+    --gutter: clamp(18px, 3vw, 52px);
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
   body {
-    font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+    font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
     color: var(--text);
-    font-size: 13px;
-    background:
-      radial-gradient(900px 520px at 88% -10%, rgba(43, 199, 184, 0.14), transparent 60%),
-      radial-gradient(700px 480px at 0% 100%, rgba(14, 159, 148, 0.08), transparent 60%),
-      var(--bg);
-    -webkit-user-select: none;
-    user-select: none;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    background: var(--surface);
   }
-  button, input, select, textarea { font-family: inherit; font-size: 13px; outline: none; }
+  button, input, select, textarea { font-family: inherit; font-size: 14px; }
+  button:focus, a:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  button:focus:not(:focus-visible), a:focus:not(:focus-visible) { box-shadow: none; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: none; }
+  .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
   .hidden { display: none !important; }
   .muted { color: var(--muted); }
 
@@ -51,7 +49,8 @@
     color: #2d424d;
     cursor: pointer;
     padding: 8px 15px;
-    border-radius: 10px;
+    display: inline-flex; gap: 7px; align-items: center; justify-content: center;
+    border-radius: 6px; text-decoration: none; min-height: 36px;
     transition: background .16s, border-color .16s, color .16s, box-shadow .16s, transform .16s;
     white-space: nowrap;
     font-weight: 500;
@@ -60,96 +59,97 @@
   .btn:active { transform: translateY(1px); }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
   .btn.primary {
-    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    background: var(--accent);
     color: #fff; border-color: transparent; font-weight: 600;
-    box-shadow: 0 5px 14px rgba(14, 159, 148, .22);
   }
   .btn.primary:hover { filter: brightness(1.04); }
   .btn.danger { color: var(--danger); border-color: var(--dangerLine); background: var(--dangerSoft); }
   .btn.danger:hover { background: #fbe1e1; }
-  .btn.small { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
-  .btn.mini { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
-  .btn.ghost { background: transparent; }
+  .btn.small { padding: 5px 10px; min-height: 32px; font-size: 13px; }
+  .btn.mini { padding: 4px 7px; min-height: 30px; font-size: 13px; }
+  .btn.ghost, .row-actions .btn:not(:hover) { background: transparent; border-color: transparent; }
+  .row-actions .btn:not(.danger) { color: var(--accent); }
+  .btn .icon { width: 16px; height: 16px; }
+  .btn.tool { padding: 0; width: 34px; min-height: 34px; }
 
-  input[type=text], input[type=password], input[type=number], input[type=datetime-local], select, textarea {
+  input[type=text], input[type=password], input[type=number], input[type=datetime-local], input[type=date], select, textarea {
     border: 1px solid var(--line-strong);
-    border-radius: 10px;
+    border-radius: 6px; min-height: 36px; min-width: 0;
     background: #fff;
     color: var(--text);
     padding: 8px 11px;
     transition: border-color .16s, box-shadow .16s;
   }
-  input:focus, select:focus, textarea:focus {
+  input:not([type=checkbox]):focus, select:focus, textarea:focus {
+    outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px rgba(14, 159, 148, .12);
   }
-  input::placeholder, textarea::placeholder { color: #a8b8c0; }
+  input::placeholder, textarea::placeholder { color: #778697; }
+  input:disabled { background: var(--surface2); color: var(--muted); }
   input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
   textarea { resize: vertical; line-height: 1.7; }
   .field { margin-bottom: 12px; }
-  .field label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 6px; }
+  .field label { display: block; font-size: 13px; font-weight: 600; color: var(--sub); margin-bottom: 7px; }
   .field input, .field select, .field textarea { width: 100%; }
   .check { display: inline-flex; align-items: center; gap: 7px; color: #3c525d; font-size: 12.5px; cursor: pointer; }
   .check input { width: auto; }
 
   /* ---------- 登录 ---------- */
-  #authView { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  #authView { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); }
   .auth-card {
     width: 380px; max-width: 100%;
     background: rgba(255, 255, 255, .94);
     border: 1px solid var(--line);
-    border-radius: 22px;
+    border-radius: 8px;
     padding: 30px 30px 26px;
     box-shadow: 0 22px 60px rgba(18, 46, 56, .13);
   }
   .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
   .logo {
-    width: 42px; height: 42px; border-radius: 13px;
-    background: linear-gradient(135deg, #0e9f94, #2bc7b8);
+    width: 42px; height: 42px; border-radius: 8px;
+    background: #d65729;
     color: #fff; font-weight: 800; font-size: 18px;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 8px 18px rgba(14, 159, 148, .25);
   }
   .auth-brand b { display: block; font-size: 18px; }
   .auth-brand span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
   .auth-card h1 { font-size: 18px; margin-bottom: 6px; }
   .auth-card p { font-size: 12px; color: var(--sub); line-height: 1.65; margin-bottom: 18px; }
-  .auth-msg { margin-top: 11px; font-size: 12px; min-height: 18px; line-height: 1.6; }
+  .auth-msg { margin-top: 11px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+  .auth-msg:empty { display: none; }
   .auth-msg.ok { color: #0f766e; }
   .auth-msg.err { color: #b91c1c; }
 
   /* ---------- 主框架 ---------- */
   #appView { height: 100%; display: flex; min-height: 0; }
   .sidebar {
-    width: 196px; flex: 0 0 196px;
-    background: rgba(255, 255, 255, .82);
+    flex: 0 0 clamp(184px, 14vw, 228px);
+    background: var(--bg);
     border-right: 1px solid var(--line);
     display: flex; flex-direction: column;
-    padding: 18px 12px 14px;
+    padding: 22px 14px 16px; overflow-y: auto;
   }
-  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 18px; }
-  .side-brand .logo { width: 36px; height: 36px; border-radius: 11px; font-size: 16px; }
-  .side-brand b { display: block; font-size: 14px; line-height: 1.2; }
-  .side-brand span { display: block; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
-  .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .side-brand { display: flex; align-items: center; gap: 11px; padding: 0 10px 26px; }
+  .side-brand .logo { width: 38px; height: 38px; }
+  .logo .icon { width: 25px; height: 25px; }
+  .side-brand b { display: block; font-size: 17px; line-height: 1.2; }
+  .side-brand span { display: block; font-size: 12px; color: var(--sub); margin-top: 2px; }
+  .nav { display: flex; flex-direction: column; gap: 5px; flex: 1; padding-bottom: 20px; }
+  .nav hr { border: 0; border-top: 1px solid var(--line); margin: 10px 8px; }
   .nav-item {
     display: flex; align-items: center; gap: 10px;
     border: none; background: transparent; color: #4d626d;
-    padding: 10px 12px; border-radius: 11px; cursor: pointer;
-    font-size: 13px; font-weight: 500; text-align: left;
+    padding: 12px 14px; border-radius: 6px; cursor: pointer;
+    font-weight: 500; text-align: left;
     transition: background .16s, color .16s;
   }
-  .nav-item .ni {
-    width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
-    border-radius: 7px; font-size: 13px; color: var(--muted); background: transparent;
-  }
-  .nav-item:hover { background: var(--surface2); color: var(--text); }
+  .nav-item:hover { background: #e9eef2; color: var(--text); }
   .nav-item.active { background: var(--accentSoft); color: #08756d; font-weight: 700; }
-  .nav-item.active .ni { background: #fff; color: var(--accent); box-shadow: 0 2px 6px rgba(14,159,148,.12); }
   .side-foot { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 9px; }
   .server-pill {
-    display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--sub);
-    background: var(--surface2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 8px;
+    display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--sub);
+    padding: 7px 12px;
   }
   .server-pill .server-info { margin-left: auto; color: var(--muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; display: inline-block; flex: 0 0 8px; }
@@ -157,94 +157,117 @@
   .dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.15); }
 
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .topbar, .page { width: 100%; max-width: 1490px; margin-inline: auto; }
   .topbar {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 18px 24px 10px; gap: 16px;
+    padding: 24px var(--gutter); gap: 16px;
   }
-  .topbar h1 { font-size: 19px; font-weight: 700; letter-spacing: .2px; }
-  .topbar p { margin-top: 4px; font-size: 12px; color: var(--sub); }
-  .live-chip {
-    display: inline-flex; align-items: center; gap: 7px;
-    background: rgba(255,255,255,.78); border: 1px solid var(--line);
-    border-radius: 999px; padding: 6px 12px; font-size: 11.5px; color: var(--sub);
-  }
-  .content { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 24px 22px; scrollbar-width: thin; }
+  .topbar h1 { font-size: 23px; line-height: 1.35; }
+  .topbar p { margin-top: 5px; font-size: 13px; color: var(--sub); }
+  #lastSync { font-size: 12px; margin-right: 8px; }
+  .content { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
   .content::-webkit-scrollbar { width: 8px; }
   .content::-webkit-scrollbar-thumb { background: #d4e3e8; border-radius: 8px; }
-  .page { display: flex; flex-direction: column; gap: 14px; padding-bottom: 10px; }
+  .page { display: flex; flex-direction: column; gap: 22px; padding: 0 var(--gutter) 24px; }
 
   /* ---------- 卡片 / 指标 ---------- */
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 16px 18px;
-    box-shadow: var(--shadow-sm);
-  }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-  .card-head h2 { font-size: 14px; font-weight: 700; color: #24363f; }
-  .card-head p { font-size: 11.5px; color: var(--sub); margin-top: 3px; line-height: 1.5; }
-  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-  .metric {
-    background: var(--surface); border: 1px solid var(--line);
-    border-radius: var(--radius); padding: 15px 16px; box-shadow: var(--shadow-sm);
-    position: relative; overflow: hidden;
-  }
-  .metric::after {
-    content: ''; position: absolute; right: -22px; bottom: -28px;
-    width: 84px; height: 84px; border-radius: 50%; background: rgba(14,159,148,.06);
-  }
-  .m-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
-  .m-k { font-size: 12px; color: var(--sub); }
-  .m-ico {
-    width: 26px; height: 26px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
-    font-size: 11.5px; font-weight: 700; background: var(--accentSoft); color: var(--accent);
-  }
-  .m-ico.mini { background: #eef4ff; color: #4c6fff; }
-  .m-ico.client { background: #fff3e6; color: #c26a00; }
-  .m-ico.ban { background: var(--dangerSoft); color: var(--danger); }
-  .m-v { font-size: 28px; line-height: 1.05; font-weight: 800; color: #12343a; letter-spacing: -.5px; }
-  .m-s { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  .card { min-width: 0; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  h2 { font-size: 16px; }
+  .card-head p, h2 small { font-size: 13px; color: var(--sub); margin-top: 4px; line-height: 1.5; font-weight: 400; }
+  h2 small { margin-left: 8px; }
+  #page-overview { height: 100%; gap: clamp(14px, 2.6vh, 28px); }
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); padding: 19px 0; background: var(--bg); border-radius: 8px; }
+  .metric { padding: 0 clamp(14px, 2vw, 32px); }
+  .metric + .metric { border-left: 1px solid #dde4e9; }
+  .m-top, .legend span { display: flex; gap: 8px; align-items: center; }
+  .m-top { font-weight: 600; }
+  .metric:first-child, .legend span:first-child { --series: var(--fire); }
+  .metric:nth-child(2), .legend span:nth-child(2) { --series: var(--mini); }
+  .metric:last-child { --series: var(--danger); }
+  .m-top::before, .legend span::before { content: ''; width: 9px; height: 9px; background: var(--series,var(--accent)); border-radius: 50%; }
+  .m-v { font-size: 32px; line-height: 1.15; font-weight: 650; margin: 6px 0; }
+  .m-s, .legend, #ovPage { color: var(--sub); font-size: 13px; }
   .m-s b { color: var(--sub); font-weight: 600; }
+  .trend { flex: none; }
+  .legend { display: flex; gap: 20px; }
+  #ovChart { height: clamp(108px, 22vh, 280px); display: grid; place-items: center; color: var(--muted); }
+  #ovChart svg { display: block; }
+  .snapshots { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #page-overview .card-head { margin-bottom: 10px; }
+  .snapshots .table-wrap { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+  .snapshots table { table-layout: fixed; min-width: 0; }
+  .snapshots th, .snapshots td { height: var(--row-height,40px); padding: 0 12px; }
+  .snapshots th:not(:first-child), .snapshots td:not(:first-child) { text-align: right; }
+  .snapshots th:first-child { width: 32%; }
+  .snapshots .empty { text-align: center; }
 
   /* ---------- 表格 ---------- */
-  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .table-wrap { overflow-x: auto; border-top: 1px solid var(--line); }
   table { width: 100%; border-collapse: collapse; min-width: 520px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #edf3f6; font-size: 12.5px; vertical-align: middle; }
-  th { color: var(--sub); font-weight: 600; background: var(--surface2); font-size: 11.5px; white-space: nowrap; }
+  th, td { text-align: left; padding: 13px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+  th { color: var(--sub); font-weight: 600; background: var(--surface2); font-size: 13px; white-space: nowrap; }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:hover td { background: #fbfeff; }
+  tbody tr:hover td { background: #f5faf9; }
   td .subline { color: var(--muted); font-size: 11.5px; margin-top: 3px; line-height: 1.5; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .empty { color: var(--muted); font-size: 12px; text-align: center; padding: 30px 0; }
-  .tag { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .empty { color: var(--muted); text-align: center; padding: 68px 0; }
+  .tag { display: inline-block; padding: 3px 8px; border-radius: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; }
   .tag.on { background: #e4f7f4; color: #0c7a72; }
   .tag.off { background: #eef2f5; color: #64748b; }
+  #annRows td:first-child .tag { color:#335678; background:#edf4fa; border-radius:4px; margin-right:4px }
   .tag.warn { background: var(--warnSoft); color: var(--warn); }
   .tag.danger { background: var(--dangerSoft); color: var(--danger); }
-  .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
+  #ban-list tr > :last-child:not(.empty), #page-announcements tr > :last-child:not(.empty) { width: 165px; text-align: right; }
+  #page-announcements table { table-layout: fixed; min-width: 608px; }
+  #page-announcements th:nth-child(2) { width: 160px; }
+  #page-announcements th:nth-child(3) { width: 90px; }
+  #annRows .subline { max-width: 100%; font-size: 13px; margin-top: 6px; }
+  #page-ban table { min-width: 650px; }
+  #ban-list td:nth-child(2) { max-width: 320px; }
+  #ban-list td:first-child { min-width: 108px; }
+  #ban-list td:nth-child(3) { min-width: 112px; }
+  #ban-requests td:nth-child(4), #ban-logs td:nth-child(3) { max-width: 350px; }
 
   /* ---------- 工具条 / 表单 ---------- */
   .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .toolbar .grow { flex: 1; }
   .search { width: 200px; }
-  .form-grid { display: grid; grid-template-columns: 1.1fr 1.7fr 1.1fr 0.9fr; gap: 10px; align-items: end; }
-  .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .form-grid .field, .form-grid-2 .field { margin-bottom: 0; }
-  .hint { font-size: 11.5px; color: var(--sub); line-height: 1.7; }
+  .form-grid-2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 16px; }
+  .hint { font-size: 13px; color: var(--sub); line-height: 1.7; }
+  dialog {
+    margin: auto; color: var(--text); background: white;
+    border: 0; border-radius: 8px; box-shadow: 0 20px 70px #0c1e3640;
+    width: min(640px, 100vw - 40px); max-height: calc(100vh - 40px);
+  }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: #0c1d3266; }
+  dialog .card-head { flex: none; margin: 0; padding: 14px 16px 14px 24px; border-bottom: 1px solid var(--line); }
+  dialog h2 { font-size: 18px; }
+  .editor-body { overflow: auto; padding: 20px 24px; }
+  .editor-body .field { margin-bottom: 16px; }
+  .editor-body textarea { min-height: 110px; height: clamp(125px,26vh,290px); display: block; }
+  dialog footer { flex: none; display: flex; gap: 10px; align-items: center; justify-content: flex-end; border-top: 1px solid var(--line); padding: 14px 24px; }
+  dialog footer .auth-msg { margin: 0 auto 0 0; }
+  #blockDialog { width: min(496px, 100vw - 40px); }
+  .expiry { display: flex; align-items: flex-end; gap: 18px; }
+  .expiry .field { flex: 1; min-width: 0; }
+  .expiry .check { min-height: 36px; margin-bottom: 16px; }
+  .purge { width: 100%; padding-top: 16px; border-top: 1px solid var(--line); color: #923528; }
+  .purge + p { margin-left: 22px; }
 
   /* ---------- 封禁管理统一页 ---------- */
-  .ban-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ban-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
   .seg-tabs {
-    display: inline-flex; gap: 4px; padding: 4px;
-    background: #eaf3f5; border: 1px solid var(--line); border-radius: 12px;
+    display: inline-flex; gap: 24px;
   }
   .seg-tab {
     border: none; background: transparent; color: #5b707b; cursor: pointer;
-    padding: 8px 14px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+    padding: 12px 0; font-size: 14px; font-weight: 600;
     display: inline-flex; align-items: center; gap: 6px; transition: background .16s, color .16s;
   }
   .seg-tab:hover { color: var(--text); }
-  .seg-tab.active { background: #fff; color: #0b7c74; box-shadow: 0 2px 8px rgba(18,46,56,.08); }
+  .seg-tab.active { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
   .seg-tab .cnt {
     min-width: 18px; padding: 1px 5px; border-radius: 999px;
     background: rgba(14,159,148,.10); color: var(--accent); font-size: 10.5px; text-align: center;
@@ -253,35 +276,155 @@
   .subpage { display: flex; flex-direction: column; gap: 14px; }
 
   /* ---------- 公告 / 设置 ---------- */
-  .ann-layout { display: grid; grid-template-columns: 360px 1fr; gap: 14px; align-items: start; }
-  .ann-layout .card { min-width: 0; }
-  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+  #bannerGallery { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 26px; }
+  #bannerGallery h2 { display: flex; gap: 10px; align-items: center; }
+  #bannerGallery small { color: var(--muted); font-size: 13px; font-weight: 400; }
+  #bannerGallery p { color: var(--sub); font-size: 13px; margin: 6px 0 16px; }
+  .banner-item { margin-bottom: 20px; }
+  .banner-preview { position:relative; padding-top:39.74%; background:var(--surface2); }
+  .banner-preview img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center top; border-radius:8px; }
+  .banner-caption { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 0; min-height:58px; border-bottom:1px solid var(--line); }
+  .banner-caption b { font-size: 15px; }
+  .banner-caption button, .banner-caption b + .tag:last-child { margin-left: auto; }
+  #page-event { gap: 14px; }
+  #page-event > .toolbar { flex-wrap: nowrap; justify-content: space-between; }
+  #eventRefresh { flex: none; }
+  #eventMessage { margin: 0; }
+  .event-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:26px; align-items:start; }
+  .event-card { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); border-radius:8px; }
+  .event-card:focus { outline:2px solid var(--accent); outline-offset:5px; }
+  .event-card .card-head { margin:0; border-top:1px solid var(--line); padding-top:12px; }
+  .event-palette { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; }
+  .event-palette span { display:inline-flex; align-items:center; gap:6px; }
+  .event-palette span::before {
+    content:''; width:16px; height:16px; border-radius:4px; background:var(--swatch);
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.09);
+  }
+  .event-dates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .event-dates label { font-size:13px; color:var(--sub); }
+  .event-dates input { width:100%; display:block; padding:5px 7px; margin-top:4px; font-size:13px; }
+  .event-actions { justify-content:space-between; }
+  .event-note { border-top:1px solid var(--line); padding-top:10px; }
+  #eventTime:not(:empty) { margin-right:12px; color:var(--text); }
+  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .settings-grid .card { border-top: 1px solid var(--line); padding-top: 18px; }
   .settings-grid .wide { grid-column: 1 / -1; }
   .info-box {
     background: var(--surface2); border: 1px solid var(--line);
-    border-radius: 11px; padding: 11px 12px; font-size: 11.5px; color: var(--sub);
+    border-radius: 6px; padding: 11px 12px; font-size: 13px; color: var(--sub);
     line-height: 1.85; word-break: break-all;
   }
   .info-box b { color: #3d525d; font-weight: 600; }
-  .quick-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-  .quick-card p { font-size: 11.5px; color: var(--sub); margin-top: 4px; }
-
-  @media (max-width: 820px) {
-    .sidebar { width: 164px; flex-basis: 164px; padding-left: 9px; padding-right: 9px; }
-    .metrics { grid-template-columns: 1fr 1fr; }
-    .form-grid { grid-template-columns: 1fr 1fr; }
-    .ann-layout, .settings-grid { grid-template-columns: 1fr; }
-    .content { padding-left: 16px; padding-right: 16px; }
-    .topbar { padding-left: 16px; padding-right: 16px; }
+  @media (max-width: 1100px) {
+    :root { --gutter: 20px; }
+    .sidebar { flex-basis: 158px; padding-inline: 8px; }
+    .side-brand { padding-inline: 4px; gap: 8px; }
+    .metric { padding-inline: 12px; }
+    .m-top { font-size: 13px; }
+    .m-s { font-size: 12px; }
+    #bannerGallery, .event-layout { gap: 16px; }
+    .event-actions, .event-actions .toolbar { gap:6px; }
+    .event-actions .btn { padding-inline:8px; }
+    .card-head .search { width: 160px; }
+    .settings-grid { gap: 20px; }
+  }
+  @media (max-width: 900px) {
+    #lastSync { display: none; }
+    .settings-grid { grid-template-columns: 1fr; }
+    .metric { padding-inline: 9px; }
+    .m-top { gap: 5px; }
+    .m-s { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  }
+  @media (max-height: 720px) {
+    .topbar { padding-block: 15px; }
+    .topbar h1 { font-size: 20px; }
+    #page-overview { gap: 12px; padding-bottom: 12px; }
+    .metrics { padding-block: 10px; }
+    .m-v { font-size: 25px; margin: 3px 0; }
+    #ovChart { height: 18vh; }
+    .editor-body { padding-block: 14px; }
+    .editor-body .field { margin-bottom: 10px; }
+    dialog .card-head, dialog footer { padding-block: 10px; }
+    #page-event { gap:9px; padding-bottom:10px; }
+    .event-card { gap:7px; }
+    .event-card .card-head, .event-note { padding-top:7px; }
+    .event-card .banner-preview { padding-top:min(39.74%, 28vh); border-radius:8px; }
+    .event-card img { object-position:center; }
+    .event-dates input { min-height:32px; }
+  }
+  @media (max-width: 840px) {
+    :root { --gutter: 14px; }
+    #appView { flex-direction: column; }
+    .sidebar { flex: none; flex-direction: row; align-items: center; padding: 5px 10px; gap: 10px; border-bottom: 1px solid var(--line); }
+    .side-brand { padding: 0; }
+    .side-brand > div + div, .nav hr, .server-pill { display: none; }
+    .nav { flex-direction: row; padding: 0; gap: 2px; overflow-x: auto; }
+    .nav-item { flex: auto; justify-content: center; white-space: nowrap; padding: 8px; font-size: 13px; gap: 5px; }
+    .nav-item .icon { width: 15px; height: 15px; }
+    .side-foot { padding: 0; border: 0; }
+    .main { min-height: 0; }
+    .topbar { padding-block: 11px; }
+    .topbar h1 { font-size: 18px; }
+    .topbar p { display: none; }
+  }
+  @media (max-width: 700px) {
+    .nav-item .icon, .side-brand { display: none; }
+    #bannerGallery { grid-template-columns: 1fr; }
+    .metrics { grid-template-columns: 1fr 1fr; row-gap: 12px; padding-block: 10px; }
+    .metric:nth-child(3) { border: 0; }
+    .m-v { font-size: 22px; margin: 2px 0; }
+    .m-s { font-size: 11px; }
+    .legend { gap: 8px; font-size: 12px; }
+    .snapshots th, .snapshots td { padding-inline: 3px; font-size: 12px; }
+    .snapshots th:first-child { width: 30%; }
+    .snapshots small { display: none; }
+    .form-grid-2 { grid-template-columns: 1fr; }
+    .seg-tabs { gap: 10px; }
+    .seg-tab { font-size: 13px; gap: 3px; }
+    .search { max-width: 42vw; }
+  }
+  @media (max-width: 650px) {
+    .event-layout { grid-template-columns: minmax(0,1fr); gap:24px; }
+    .event-dates { grid-template-columns:repeat(auto-fit,minmax(138px,1fr)); }
+    #eventMessage:not(:empty) { position:sticky; top:0; z-index:1; background:var(--surface); padding:6px 0; }
+  }
+  @media (max-height: 500px), (max-width: 700px) and (max-height: 680px) {
+    .trend { display: none; }
   }
 </style>
 </head>
 <body>
+<!-- Lucide (ISC). Copyright (c) for portions of Lucide are held by Cole Bemis
+2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee
+is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE
+INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE
+FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
+OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125a1.64 1.64 0 0 1 1.668-1.668h1.999c3.051 0 5.549-2.498 5.549-5.549C22 6.947 17.5 2 12 2Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM9 12l2 2 4-4"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12H12M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6m0-6L10 14M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5m5 5H3M9 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9"/></symbol>
+  </defs>
+</svg>
 
 <div id="authView">
   <form class="auth-card" id="authForm">
     <div class="auth-brand">
-      <div class="logo">火</div>
+      <div class="logo"><svg class="icon" aria-hidden="true"><use href="#i-flame"/></svg></div>
       <div><b>火影OL 管理后台</b><span>HYOL Admin Console</span></div>
     </div>
     <h1 id="authTitle">管理后台登录</h1>
@@ -302,14 +445,18 @@
 <div id="appView" class="hidden">
   <aside class="sidebar">
     <div class="side-brand">
-      <div class="logo">火</div>
-      <div><b>火影OL</b><span>管理后台</span></div>
+      <div class="logo"><svg class="icon" aria-hidden="true"><use href="#i-flame"/></svg></div>
+      <div><b>火影 OL</b><span>启动器管理后台</span></div>
     </div>
     <nav class="nav">
-      <button class="nav-item active" data-page="overview"><span class="ni">▦</span><span>概览</span></button>
-      <button class="nav-item" data-page="announcements"><span class="ni">◫</span><span>公告</span></button>
-      <button class="nav-item" data-page="ban"><span class="ni">⛨</span><span>封禁管理</span></button>
-      <button class="nav-item" data-page="settings"><span class="ni">⚙</span><span>设置</span></button>
+      <button class="nav-item active" data-page="overview"><svg class="icon"><use href="#i-gauge"/></svg>概览</button>
+      <hr>
+      <button class="nav-item" data-page="announcements"><svg class="icon"><use href="#i-bell"/></svg>公告管理</button>
+      <button class="nav-item" data-page="banners"><svg class="icon"><use href="#i-image"/></svg>启动主图</button>
+      <button class="nav-item" data-page="event"><svg class="icon"><use href="#i-palette"/></svg>活动主题</button>
+      <hr>
+      <button class="nav-item" data-page="ban"><svg class="icon"><use href="#i-shield"/></svg>封禁管理</button>
+      <button class="nav-item" data-page="settings"><svg class="icon"><use href="#i-settings"/></svg>设置</button>
     </nav>
     <div class="side-foot">
       <div class="server-pill">
@@ -317,7 +464,7 @@
         <span id="serverStatus">连接中…</span>
         <span class="server-info" id="serverInfo">:10001</span>
       </div>
-      <button class="btn ghost small" id="btnLogout">退出登录</button>
+      <button class="btn ghost small" id="btnLogout"><svg class="icon"><use href="#i-logout"/></svg>退出登录</button>
     </div>
   </aside>
 
@@ -327,38 +474,53 @@
         <h1 id="pageTitle">概览</h1>
         <p id="pageDesc">实时在线与系统状态</p>
       </div>
-      <div class="live-chip"><span class="dot on" id="liveDot"></span>实时监控</div>
+      <div class="toolbar">
+        <span id="lastSync" class="muted"></span>
+        <a class="btn small" href="/" target="_blank" rel="noopener" id="dashboardLink">公开数据面板<svg class="icon"><use href="#i-external"/></svg></a>
+      </div>
     </header>
 
     <main class="content">
       <section class="page" id="page-overview">
         <div class="metrics">
           <div class="metric">
-            <div class="m-top"><span class="m-k">火影忍者Online</span><span class="m-ico">火</span></div>
+            <div class="m-top">火影忍者 Online</div>
             <div class="m-v" id="ovFire">0</div>
             <div class="m-s">当前在线标签页</div>
           </div>
           <div class="metric">
-            <div class="m-top"><span class="m-k">4399 小游戏</span><span class="m-ico mini">游</span></div>
+            <div class="m-top">4399 小游戏</div>
             <div class="m-v" id="ovMini">0</div>
             <div class="m-s">当前在线标签页</div>
           </div>
           <div class="metric">
-            <div class="m-top"><span class="m-k">在线客户端</span><span class="m-ico client">端</span></div>
+            <div class="m-top">在线客户端</div>
             <div class="m-v" id="ovClients">0</div>
             <div class="m-s">10 分钟活跃 <b id="ovActive10m">0</b></div>
           </div>
           <div class="metric">
-            <div class="m-top"><span class="m-k">生效封禁</span><span class="m-ico ban">禁</span></div>
+            <div class="m-top">生效封禁</div>
             <div class="m-v" id="ovBlocked">0</div>
             <div class="m-s">名单版本 <span id="ovBlockVersion">-</span></div>
           </div>
         </div>
 
-        <div class="card">
+        <div class="trend">
           <div class="card-head">
-            <div><h2>最近 10 分钟快照</h2><p>每 10 分钟记录一次在线趋势</p></div>
-            <button class="btn small" id="ovRefresh">刷新</button>
+            <h2>在线趋势</h2>
+            <div class="legend"><span>火影</span><span>4399</span><span>唯一客户端</span></div>
+          </div>
+          <div id="ovChart" role="img" aria-label="近期在线趋势"></div>
+        </div>
+        <div class="snapshots">
+          <div class="card-head">
+            <h2>在线快照 <small>每 10 分钟一条</small></h2>
+            <div class="toolbar">
+              <span id="ovPage"></span>
+              <button class="btn tool" id="ovPrev" title="上一页" aria-label="上一页" disabled><svg class="icon" style="transform:rotate(180deg)"><use href="#i-next"/></svg></button>
+              <button class="btn tool" id="ovNext" title="下一页" aria-label="下一页" disabled><svg class="icon"><use href="#i-next"/></svg></button>
+              <button class="btn tool" id="ovRefresh" title="刷新概览" aria-label="刷新概览"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -368,84 +530,176 @@
           </div>
         </div>
 
-        <div class="card quick-card">
-          <div>
-            <h2 style="font-size:14px;">公开数据面板</h2>
-            <p>对外展示实时在线人数与历史趋势</p>
-          </div>
-          <a class="btn" href="/" target="_blank" rel="noopener" id="dashboardLink">打开数据面板 ↗</a>
-        </div>
       </section>
 
+      <section class="page hidden" id="page-banners">
+        <div id="bannerGallery"></div>
+        <div id="bannerMessage" role="status"></div>
+      </section>
+      <section class="page hidden" id="page-event">
+        <div class="toolbar">
+          <p class="hint">北京时间，开始日 00:00 生效，含结束日全天。每个主题可排一个时段，时段不能重叠。</p>
+          <button class="btn tool" id="eventRefresh" aria-label="刷新状态" title="刷新状态"><svg class="icon"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div id="eventMessage" class="auth-msg" role="status"></div>
+        <div class="event-layout">
+          <article class="event-card" id="theme-newyear" tabindex="-1" aria-labelledby="eventTitle">
+            <div class="banner-preview">
+              <img id="eventImage" alt="木叶迎新主题预览" data-src="/api/admin/banner-preview?id=new-year-01">
+            </div>
+            <div class="event-palette hint" aria-label="主题配色">
+              <span style="--swatch:#142643">藏蓝</span>
+              <span style="--swatch:#325b92">冬青蓝</span>
+              <span style="--swatch:#ffdb91">鎏金</span>
+              <span style="--swatch:#fffaf0">暖白</span>
+            </div>
+            <div class="card-head">
+              <h2 id="eventTitle">元旦 · 木叶迎新</h2>
+              <span id="eventStatus" class="tag off" role="status">读取中</span>
+            </div>
+            <div class="toolbar hint"><span id="eventPlan" class="tag off">读取中</span><span id="eventRange"></span></div>
+            <div class="event-dates">
+              <label>开始日期<input type="date" id="eventStart" disabled></label>
+              <label>结束日期<input type="date" id="eventEnd" disabled></label>
+            </div>
+            <div class="toolbar event-actions">
+              <div class="toolbar">
+                <button class="btn small primary" id="eventSave" disabled>保存排期</button>
+                <button class="btn small" id="eventCancel" disabled>取消排期</button>
+              </div>
+              <div class="toolbar">
+                <button class="btn small" id="eventIssue" title="手动发放" disabled>发放</button>
+                <button class="btn small danger" id="eventWithdraw" title="手动撤下" disabled>撤下</button>
+              </div>
+            </div>
+          </article>
+          <article class="event-card" id="theme-spring" tabindex="-1" aria-labelledby="springTitle">
+            <div class="banner-preview">
+              <img id="springImage" alt="木叶灯市主题预览" data-src="/api/admin/banner-preview?id=spring-01">
+            </div>
+            <div class="event-palette hint" aria-label="主题配色">
+              <span style="--swatch:#c5372d">朱红</span>
+              <span style="--swatch:#f6c459">鎏金</span>
+              <span style="--swatch:#16866d">翡翠</span>
+              <span style="--swatch:#fff8e9">暖白</span>
+            </div>
+            <div class="card-head">
+              <h2 id="springTitle">新年 · 木叶灯市</h2>
+              <span id="springStatus" class="tag off" role="status">读取中</span>
+            </div>
+            <div class="toolbar hint"><span id="springPlan" class="tag off">读取中</span><span id="springRange"></span></div>
+            <div class="event-dates">
+              <label>开始日期<input type="date" id="springStart" disabled></label>
+              <label>结束日期<input type="date" id="springEnd" disabled></label>
+            </div>
+            <div class="toolbar event-actions">
+              <div class="toolbar">
+                <button class="btn small primary" id="springSave" disabled>保存排期</button>
+                <button class="btn small" id="springCancel" disabled>取消排期</button>
+              </div>
+              <div class="toolbar">
+                <button class="btn small" id="springIssue" title="手动发放" disabled>发放</button>
+                <button class="btn small danger" id="springWithdraw" title="手动撤下" disabled>撤下</button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <p class="hint event-note"><span id="eventTime"></span>排期生效期间不能手动发放或撤下，未来排期不影响手动操作。每轮首次收到时自动启用，撤下后恢复普通主题和主图。</p>
+      </section>
       <section class="page hidden" id="page-announcements">
-        <div class="ann-layout">
-          <div class="card">
-            <div class="card-head"><div><h2 id="annFormTitle">新增公告</h2><p>发布后会显示在启动器首页</p></div></div>
+          <dialog id="annDialog" aria-labelledby="annFormTitle">
+            <div class="card-head">
+              <h2 id="annFormTitle">新增公告</h2>
+              <button class="btn ghost tool" data-close title="关闭" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+            <div class="editor-body">
             <div class="field">
-              <label>标题</label>
-              <input type="text" id="annTitle" maxlength="100" placeholder="公告标题">
+              <label for="annType">公告类型</label>
+              <select id="annType">
+                <option value="notice">公告</option>
+                <option value="update">版本更新</option>
+                <option value="event">活动前瞻</option>
+                <option value="guide">实用指南</option>
+                <option value="other">其他资讯</option>
+              </select>
             </div>
             <div class="field">
-              <label>正文</label>
-              <textarea id="annContent" maxlength="20000" placeholder="公告内容，支持换行" style="min-height:160px;"></textarea>
+              <label for="annTitle">标题</label>
+              <input type="text" id="annTitle" maxlength="100" placeholder="公告标题" autofocus>
             </div>
-            <label class="check"><input type="checkbox" id="annEnabled" checked> 启用并发布</label>
-            <div class="toolbar" style="margin-top:13px;">
+            <div class="field">
+              <label for="annContent">正文</label>
+              <textarea id="annContent" maxlength="20000" placeholder="公告正文"></textarea>
+            </div>
+            <label class="check"><input type="checkbox" id="annEnabled" checked> 保存后发布</label>
+            </div>
+            <footer>
+              <span class="auth-msg" id="annMsg" role="status"></span>
+              <button class="btn" id="annCancel" data-close>取消</button>
               <button class="btn primary" id="annSave">保存公告</button>
-              <button class="btn hidden" id="annCancel">取消编辑</button>
-              <span class="auth-msg" id="annMsg"></span>
-            </div>
-          </div>
+            </footer>
+          </dialog>
           <div class="card">
             <div class="card-head">
-              <div><h2>公告列表</h2><p id="annCount">共 0 条</p></div>
-              <button class="btn small" id="annRefresh">刷新</button>
+              <div class="toolbar">
+                <input type="text" id="annSearch" class="search" placeholder="搜索标题或正文" aria-label="搜索公告">
+                <select id="annFilter" aria-label="公告状态"><option value="">全部状态</option><option value="on">已发布</option><option value="off">已停用</option></select>
+                <span class="muted" id="annCount"></span>
+              </div>
+              <div class="toolbar">
+                <button class="btn tool" id="annRefresh" title="刷新" aria-label="刷新"><svg class="icon"><use href="#i-refresh"/></svg></button>
+                <button class="btn primary" id="annNew"><svg class="icon"><use href="#i-plus"/></svg>新增公告</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>标题</th><th>发布时间</th><th>状态</th><th>操作</th></tr></thead>
-                <tbody id="annRows"><tr><td colspan="4" class="empty">暂无公告</td></tr></tbody>
+                <tbody id="annRows"></tbody>
               </table>
             </div>
           </div>
-        </div>
       </section>
 
       <section class="page hidden" id="page-ban">
         <div class="ban-bar">
           <div class="seg-tabs" id="banTabs">
             <button class="seg-tab active" data-bantab="list">封禁列表 <span class="cnt" id="blockCount">0</span></button>
-            <button class="seg-tab" data-bantab="requests">禁用申请 <span class="cnt" id="reqCount">0</span></button>
+            <button class="seg-tab" data-bantab="requests">申请审批 <span class="cnt" id="reqCount">0</span></button>
             <button class="seg-tab" data-bantab="logs">操作记录 <span class="cnt" id="logCount">0</span></button>
           </div>
-          <button class="btn small" id="banRefreshAll">刷新全部</button>
+          <button class="btn tool" id="banRefreshAll" title="刷新全部" aria-label="刷新全部"><svg class="icon"><use href="#i-refresh"/></svg></button>
         </div>
 
         <div class="subpage" id="ban-list">
-          <div class="card">
+          <dialog id="blockDialog" aria-labelledby="blockFormTitle">
             <div class="card-head">
-              <div><h2 id="blockFormTitle">新增封禁</h2><p>命中后，使用本启动器的用户无法用该 QQ 登录；只影响本启动器，不改变腾讯账号状态。</p></div>
+              <h2 id="blockFormTitle">新增封禁</h2>
+              <button class="btn ghost tool" data-close title="关闭" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
             </div>
-            <div class="form-grid">
-              <div class="field"><label>QQ 号</label><input type="text" id="blockUin" placeholder="数字 QQ / UIN" inputmode="numeric"></div>
-              <div class="field"><label>原因</label><input type="text" id="blockReason" placeholder="可选，例如：违规使用" maxlength="200"></div>
-              <div class="field"><label>到期时间</label><input type="datetime-local" id="blockExpiry"></div>
-              <div class="field"><label>时长</label><label class="check" style="height:35px;"><input type="checkbox" id="blockPermanent" checked> 永久封禁</label></div>
+            <div class="editor-body">
+              <div class="field"><label for="blockUin">QQ 号</label><input type="text" id="blockUin" placeholder="数字 QQ / UIN" inputmode="numeric" autofocus></div>
+              <div class="field"><label for="blockReason">封禁原因</label><input type="text" id="blockReason" placeholder="选填" maxlength="200"></div>
+              <div class="expiry">
+                <div class="field"><label for="blockExpiry">到期时间</label><input type="datetime-local" id="blockExpiry"></div>
+                <label class="check"><input type="checkbox" id="blockPermanent" checked> 永久封禁</label>
+              </div>
+              <label class="check purge"><input type="checkbox" id="blockPurge"> 清除该账号的登录凭证</label>
+              <p class="hint">下次启动时清理本机凭证，需重新登录。</p>
             </div>
-            <label class="check" style="margin-top:11px;"><input type="checkbox" id="blockPurge"> 同时删除该账号凭证（启动器下次启动时清理本机凭证）</label>
-            <div class="toolbar" style="margin-top:13px;">
+            <footer>
+              <span class="auth-msg" id="blockMsg" role="status"></span>
+              <button class="btn" id="blockCancel" data-close>取消</button>
               <button class="btn primary" id="blockSave">保存封禁</button>
-              <button class="btn hidden" id="blockCancel">取消编辑</button>
-            </div>
-          </div>
+            </footer>
+          </dialog>
 
           <div class="card">
             <div class="card-head">
-              <div><h2>封禁列表</h2><p>当前所有封禁记录</p></div>
               <div class="toolbar">
-                <input type="text" id="blockSearch" class="search" placeholder="搜索 QQ / 原因">
-                <button class="btn small" id="blockRefresh">刷新</button>
+                <input type="text" id="blockSearch" class="search" placeholder="搜索 QQ 或封禁原因" aria-label="搜索封禁">
+                <select id="blockFilter" aria-label="封禁状态"><option value="">全部状态</option><option value="on">生效中</option><option value="off">已停用</option><option value="expired">已过期</option></select>
               </div>
+              <button class="btn primary" id="blockNew"><svg class="icon"><use href="#i-plus"/></svg>新增封禁</button>
             </div>
             <div class="table-wrap">
               <table>
@@ -555,8 +809,10 @@
 
   const PAGE_META = {
     overview: { title: '概览', desc: '实时在线与系统状态' },
-    announcements: { title: '公告', desc: '发布与管理启动器首页公告' },
-    ban: { title: '封禁管理', desc: '封禁列表、禁用申请与操作记录' },
+    announcements: { title: '公告管理', desc: '启动器首页公告' },
+    banners: { title: '启动主图', desc: '横版首页图库' },
+    event: { title: '活动主题', desc: '节日主题与专属主图' },
+    ban: { title: '封禁管理', desc: '仅限制本启动器登录，不影响腾讯账号状态' },
     settings: { title: '设置', desc: '管理员密码、邮件通知与服务信息' }
   };
 
@@ -595,6 +851,7 @@
   }
 
   function showAuth(isSetup) {
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     session = null;
     setupMode = !!isSetup;
     if (overviewTimer) { clearInterval(overviewTimer); overviewTimer = null; }
@@ -616,33 +873,40 @@
     $('authView').classList.add('hidden');
     $('appView').classList.remove('hidden');
     showPage('overview');
-    loadOverview();
-    loadBlocklist();
-    loadBanRequests();
-    loadBanlogs();
-    loadMail();
     if (overviewTimer) clearInterval(overviewTimer);
-    overviewTimer = setInterval(loadOverview, 5000);
+    overviewTimer = setInterval(() => {
+      loadOverview();
+      refreshEventDay();
+    }, 5000);
   }
 
   function showPage(name) {
     if (!PAGE_META[name]) name = 'overview';
     document.querySelectorAll('.nav-item[data-page]').forEach(function (b) {
       b.classList.toggle('active', b.dataset.page === name);
+      if (b.dataset.page === name) b.setAttribute('aria-current','page');
+      else b.removeAttribute('aria-current');
     });
-    ['overview', 'announcements', 'ban', 'settings'].forEach(function (p) {
+    Object.keys(PAGE_META).forEach(function (p) {
       $('page-' + p).classList.toggle('hidden', p !== name);
     });
     $('pageTitle').textContent = PAGE_META[name].title;
     $('pageDesc').textContent = PAGE_META[name].desc;
+    $('lastSync').hidden = name !== 'overview';
+    document.querySelector('.content').scrollTop = 0;
     if (name === 'overview') loadOverview();
     if (name === 'announcements') loadAnnouncements();
+    if (name === 'banners') loadBanners();
+    if (name === 'event') loadEvent();
     if (name === 'ban') loadBanData();
     if (name === 'settings') loadMail();
   }
 
   document.querySelectorAll('.nav-item[data-page]').forEach(function (btn) {
-    btn.addEventListener('click', function () { showPage(btn.dataset.page); });
+    btn.addEventListener('click', function () {
+      if (!$('page-event').classList.contains('hidden') && !confirmDiscardDates()) return;
+      showPage(btn.dataset.page);
+    });
   });
 
   // ---------- 登录 ----------
@@ -694,9 +958,72 @@
   $('btnLogout2').addEventListener('click', doLogout);
 
   // ---------- 概览 ----------
+  let snapshots = [], snapshotPage = 0;
+  const series = [
+    { name: '火影', color: 'var(--fire)' },
+    { name: '4399', color: 'var(--mini)' },
+    { name: '唯一客户端', color: 'var(--accent)' }
+  ];
+  function drawTrend() {
+    const chart = $('ovChart');
+    const width = chart.clientWidth, height = chart.clientHeight;
+    if (!width || !height) return;
+    if (!snapshots.length) { chart.textContent = '暂无快照'; return; }
+    const points = snapshots.slice().reverse();
+    const peak = Math.max(4, ...points.flatMap(row => row.values));
+    const step = Math.pow(10, Math.floor(Math.log10(peak / 4)));
+    const max = Math.ceil(peak / (4 * step)) * 4 * step;
+    const left = 42, right = width - 23, bottom = height - 26;
+    const x = i => points.length === 1 ? (left + right) / 2 : left + (right - left) * i / (points.length - 1);
+    const y = v => bottom - (bottom - 10) * v / max;
+    const parts = [];
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4;
+      parts.push(`<text x="${left-12}" y="${y(v)+4}" text-anchor="end">${v}</text>
+        <path d="M${left} ${y(v)}H${right}" stroke="#dae2e9" stroke-dasharray="3 4"/>`);
+    }
+    const ticks = Math.max(1,Math.min(points.length-1, Math.floor((right-left)/96)));
+    const labels = new Set(Array.from({length:ticks+1}, (_,i) => Math.round(i*(points.length-1)/ticks)));
+    for (const i of labels) {
+      parts.push(`<text x="${x(i)}" y="${height-4}" text-anchor="middle">${points[i].time.slice(-5)}</text>`);
+    }
+    series.forEach(({color}, j) => {
+      const coords = points.map((r,i) => `${x(i)},${y(r.values[j])}`);
+      parts.push(`<polyline points="${coords.join(' ')}" fill="none" stroke="${color}" stroke-linejoin="round" stroke-width="2.4"/>`);
+      points.forEach((r,i) => parts.push(`<circle cx="${x(i)}" cy="${y(r.values[j])}" r="3" fill="white" stroke="${color}" stroke-width="1.8"/>`));
+    });
+    points.forEach((r,i) => {
+      const tip = series.map((s,j) => s.name + ' ' + r.values[j]).join(' · ');
+      const start = i ? (x(i-1)+x(i))/2 : left-6;
+      const end = i+1 < points.length ? (x(i+1)+x(i))/2 : right+6;
+      parts.push(`<rect x="${start}" width="${end-start}" height="${bottom+6}" fill="transparent"><title>${r.time}　${tip}</title></rect>`);
+    });
+    chart.innerHTML = `<svg width="${width}" height="${height}" fill="currentColor" font-size="12">${parts.join('')}</svg>`;
+  }
+
+  function renderSnapshots() {
+    const table = $('ovRecent').closest('.table-wrap');
+    if (!table.clientHeight) return;
+    const capacity = Math.max(1, Math.min(10, Math.floor(table.clientHeight / 38) - 1));
+    const pages = Math.max(1, Math.ceil(snapshots.length / capacity));
+    snapshotPage = Math.min(pages-1, Math.max(0, snapshotPage));
+    const start = capacity * snapshotPage;
+    table.style.setProperty('--row-height', Math.min(50, Math.floor((table.clientHeight-2)/(capacity+1))) + 'px');
+    const rows = snapshots.slice(start, start+capacity).map(({time, values}) =>
+      `<tr><td>${time}</td><td>${values[2]}</td><td>${values[0]}</td><td>${values[1]}</td></tr>`);
+    $('ovRecent').innerHTML = rows.join('') || '<tr><td colspan="4" class="empty">暂无数据</td></tr>';
+    $('ovPage').textContent = `${snapshotPage+1} / ${pages}`;
+    $('ovPrev').disabled = !snapshotPage;
+    $('ovNext').disabled = snapshotPage >= pages-1;
+  }
+  $('ovPrev').onclick = () => { snapshotPage--; renderSnapshots(); };
+  $('ovNext').onclick = () => { snapshotPage++; renderSnapshots(); };
+  let refreshing = false;
   function loadOverview() {
+    if (refreshing || document.hidden) return;
+    refreshing = true;
     api('/api/overview').then(function (o) {
-      if (!o || !o.ok) return;
+      if (!o || !o.ok) throw new Error('概览加载失败');
       $('ovFire').textContent = (o.fire && o.fire.actual) || 0;
       $('ovMini').textContent = (o.mini && o.mini.actual) || 0;
       $('ovClients').textContent = o.clients || 0;
@@ -706,16 +1033,52 @@
       $('serverInfo').textContent = ':' + (o.port || 10001);
       $('serverStatus').textContent = o.running ? '运行中' : '未运行';
       $('serverDot').className = 'dot' + (o.error ? ' err' : (o.running ? ' on' : ''));
-      const recent = Array.isArray(o.recent) ? o.recent.slice().reverse() : [];
-      const rows = recent.map(function (r) {
-        return '<tr><td>' + esc(fmtTime(r.ts)) + '</td><td>' + esc(r.uniqueClients || 0) + '</td>' +
-          '<td>' + esc((r.fire && (r.fire.actual != null ? r.fire.actual : r.fire.display)) || 0) + '</td>' +
-          '<td>' + esc((r.mini && (r.mini.actual != null ? r.mini.actual : r.mini.display)) || 0) + '</td></tr>';
-      });
-      $('ovRecent').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" class="empty">暂无数据</td></tr>';
-    }).catch(function () {});
+      $('lastSync').textContent = '更新于 ' + new Date().toTimeString().slice(0,8);
+      const count = game => Number(game?.actual ?? game?.display) || 0;
+      snapshots = (Array.isArray(o.recent) ? o.recent : []).map(r => ({
+        time: fmtTime(r.ts), values: [count(r.fire), count(r.mini), Number(r.uniqueClients) || 0]
+      })).reverse();
+      renderSnapshots();
+      drawTrend();
+    }).catch(function () {
+      $('lastSync').textContent = '同步失败';
+      $('serverStatus').textContent = '连接中断';
+      $('serverDot').className = 'dot err';
+    }).finally(() => { refreshing = false; });
   }
   $('ovRefresh').addEventListener('click', loadOverview);
+
+  // The native backdrop targets the dialog itself, including clicks synthesized after a drag.
+  function editor(id, reset, save) {
+    const dialog = $(id);
+    const outside = e => {
+      const r = dialog.getBoundingClientRect();
+      return e.target === dialog && (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom);
+    };
+    let down = null;
+    const dismiss = () => { if (!$(save).disabled) dialog.close(); };
+    dialog.addEventListener('pointerdown', e => {
+      down = e.button === 0 && outside(e) ? e.pointerId : null;
+    });
+    dialog.addEventListener('pointerup', e => {
+      if (down === e.pointerId && outside(e)) dismiss();
+      down = null;
+    });
+    dialog.addEventListener('pointercancel', () => { down = null; });
+    dialog.addEventListener('click', e => {
+      if (e.target.closest('[data-close]')) dismiss();
+    });
+    dialog.addEventListener('cancel', e => { if ($(save).disabled) e.preventDefault(); });
+    dialog.addEventListener('close', () => { down = null; reset(); });
+    return field => {
+      dialog.showModal();
+      $(field).focus();
+    };
+  }
+  const openBlock = editor('blockDialog',resetBlockForm,'blockSave');
+  const openAnn = editor('annDialog',resetAnnForm,'annSave');
+  $('blockNew').onclick = () => { resetBlockForm(); openBlock('blockUin'); };
+  $('annNew').onclick = () => { resetAnnForm(); openAnn('annTitle'); };
 
   // ---------- 封禁管理（列表 / 申请 / 记录统一页） ----------
   function loadBanData() {
@@ -750,13 +1113,14 @@
 
   function renderBlocklist() {
     const search = String($('blockSearch').value || '').trim().toLowerCase();
+    const filter = $('blockFilter').value;
+    const state = e => e.expiresAt && e.expiresAt <= Date.now() ? 'expired' : e.enabled === false ? 'off' : 'on';
     const rows = blockEntries.filter(function (e) {
+      if (filter && state(e) !== filter) return false;
       if (!search) return true;
       return String(e.uin).indexOf(search) >= 0 || String(e.reason || '').toLowerCase().indexOf(search) >= 0;
     }).map(function (e) {
-      const expired = e.expiresAt && e.expiresAt <= Date.now();
-      const active = e.enabled !== false && !expired;
-      const status = active ? '<span class="tag on">生效中</span>' : (expired ? '<span class="tag off">已过期</span>' : '<span class="tag off">已停用</span>');
+      const status = {on:'<span class="tag on">生效中</span>',expired:'<span class="tag warn">已过期</span>',off:'<span class="tag off">已停用</span>'}[state(e)];
       return '<tr>' +
         '<td><b>' + esc(e.uin) + '</b></td>' +
         '<td>' + (e.reason ? esc(e.reason) : '<span class="muted">-</span>') + '</td>' +
@@ -770,7 +1134,7 @@
         '</div></td>' +
       '</tr>';
     });
-    $('blockRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="6" class="empty">暂无封禁</td></tr>';
+    $('blockRows').innerHTML = rows.join('') || `<tr><td colspan="6" class="empty">${search || filter ? '没有符合条件的封禁记录' : '暂无封禁记录'}</td></tr>`;
     $('blockCount').textContent = String(blockEntries.length);
   }
 
@@ -784,7 +1148,7 @@
     $('blockPermanent').checked = true;
     $('blockExpiry').disabled = true;
     $('blockPurge').checked = false;
-    $('blockCancel').classList.add('hidden');
+    setMsg($('blockMsg'), '');
   }
 
   function normalizeUin(raw) {
@@ -795,14 +1159,15 @@
 
   function saveBlock() {
     const uin = normalizeUin($('blockUin').value);
-    if (!uin) return alert('请输入有效 QQ 号');
+    if (!uin) return setMsg($('blockMsg'), '请输入有效 QQ 号');
     const permanent = $('blockPermanent').checked;
     const expiry = permanent ? 0 : (function () {
       const v = $('blockExpiry').value;
       const t = v ? new Date(v).getTime() : 0;
       return Number.isFinite(t) ? t : 0;
     })();
-    if (!permanent && !expiry) return alert('请选择到期时间，或勾选永久封禁');
+    if (!permanent && !expiry) return setMsg($('blockMsg'), '请选择到期时间，或勾选永久封禁');
+    $('blockSave').disabled = true;
     api('/api/admin/blocklist', {
       method: 'POST',
       body: {
@@ -814,15 +1179,15 @@
       }
     }).then(function (data) {
       if (!data || !data.ok) throw new Error((data && data.error) || '保存失败');
-      resetBlockForm();
+      $('blockDialog').close();
       loadBlocklist();
       loadOverview();
-    }).catch(function (err) { alert(err.message || '保存失败'); });
+    }).catch(err => setMsg($('blockMsg'), err.message || '保存失败'))
+      .finally(() => { $('blockSave').disabled = false; });
   }
 
   $('blockSave').addEventListener('click', saveBlock);
-  $('blockCancel').addEventListener('click', resetBlockForm);
-  $('blockRefresh').addEventListener('click', loadBlocklist);
+  $('blockFilter').addEventListener('change', renderBlocklist);
   $('blockSearch').addEventListener('input', renderBlocklist);
   $('blockPermanent').addEventListener('change', function () {
     $('blockExpiry').disabled = $('blockPermanent').checked;
@@ -851,7 +1216,7 @@
       } else {
         $('blockExpiry').value = '';
       }
-      $('blockCancel').classList.remove('hidden');
+      openBlock('blockReason');
       return;
     }
     if (toggle) {
@@ -931,7 +1296,249 @@
   }
   $('logRefresh').addEventListener('click', loadBanlogs);
 
+  let loadingBanners = false;
+  async function loadBanners() {
+    if (loadingBanners) return;
+    loadingBanners = true;
+    const box = $('bannerGallery');
+    box.textContent = '加载中…';
+    setMsg($('bannerMessage'), '');
+    try {
+      const data = await api('/api/admin/banners');
+      if (!data.ok) throw new Error(data.error || '无法读取图库');
+      // 图库接口只保证返回发放状态；排期读取失败不应阻断普通主图操作。
+      let events;
+      try {
+        events = await requestEvents();
+      } catch (err) {
+        setMsg($('bannerMessage'), '无法读取排期：' + err.message);
+      }
+      function preview(item) {
+        const current = !item.eventId && item.id === data.bannerId;
+        const issued = (events ? events.eventKey : data.eventKey || '').split(':')[0] === item.eventId;
+        const plan = events && scheduleInfo(events, item.eventId);
+        const operation = item.eventId
+          ? `<span class="tag ${issued ? 'on' : 'off'}">${issued ? '发放中' : '未发放'}</span>
+             ${plan && plan.slot ? `<span class="tag ${plan.color}" title="${esc(plan.range)}">${plan.label}</span>` : ''}
+             <button class="btn small" data-event="${esc(item.eventId)}">活动主题<svg class="icon"><use href="#i-next"/></svg></button>`
+          : current ? '<span class="tag on">当前普通主图</span>'
+          : '<button class="btn small" disabled data-banner="' + esc(item.id) + '">设为主图</button>';
+        return '<article class="banner-item' + (current ? ' current' : '') + '">' +
+          '<div class="banner-preview"><img decoding="async" alt="' + esc(item.name) + '" src="/api/admin/banner-preview?id=' +
+          encodeURIComponent(item.id) + '"></div><div class="banner-caption"><b>' + esc(item.name) + '</b>' +
+          operation + '</div></article>';
+      }
+      function group(title, note, items) {
+        return `<section><h2>${title}<small>${items.length} 张</small></h2><p>${note}</p>
+          ${items.map(preview).join('') || '<div class="empty">暂无主图</div>'}</section>`;
+      }
+      box.innerHTML = group('普通主图','用于所有普通主题，可随时切换。',data.items.filter(i => !i.eventId))
+        + group('节日主图','随活动主题生效，不能单独设置。',data.items.filter(i => i.eventId));
+      for (const btn of box.querySelectorAll('[data-banner]')) {
+        const img = btn.closest('article').querySelector('img');
+        img.decode().then(() => { btn.disabled = false; }).catch(() => { btn.textContent = '图片不可用'; });
+      }
+    } catch (err) {
+      box.textContent = '';
+      setMsg($('bannerMessage'), err.message);
+    } finally { loadingBanners = false; }
+  }
+  $('bannerGallery').addEventListener('click', async e => {
+    const link = e.target.closest('[data-event]');
+    if (link) {
+      showPage('event');
+      const card = $('theme-' + link.dataset.event);
+      if (card) {
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+    const btn = e.target.closest('[data-banner]');
+    if (!btn || loadingBanners) return;
+    const name = btn.closest('article').querySelector('b').textContent;
+    if (!confirm('将普通主图切换为《' + name + '》？正在使用活动主题的用户不受影响。')) return;
+    loadingBanners = true;
+    btn.disabled = true;
+    try {
+      const result = await api('/api/admin/banners', { method:'POST', body:{bannerId:btn.dataset.banner} });
+      if (!result.ok) throw new Error(result.error || '切换失败');
+    } catch (err) {
+      btn.disabled = false;
+      setMsg($('bannerMessage'), err.message);
+      return;
+    } finally { loadingBanners = false; }
+    await loadBanners();
+    if ($('bannerGallery').querySelector('.current')) setMsg($('bannerMessage'), '已切换为《' + name + '》', true);
+  });
+
+  // ---------- 活动主题 ----------
+  const themes = [
+    { id: 'newyear', get: name => $('event' + name) },
+    { id: 'spring', get: name => $('spring' + name) }
+  ];
+  const eventActions = { issue: '发放', reissue: '重新发放', withdraw: '撤下', cancel: '取消' };
+  let eventState = null;
+  let eventDay = '';
+  const beijingTime = ts => new Date(Number(ts) + 8 * 3600000).toISOString();
+  const today = () => beijingTime(Date.now()).slice(0, 10);
+
+  // 跨北京时间零点时读回服务端实际发放结果，不靠本地推断 eventKey。
+  function refreshEventDay() {
+    if (document.hidden || !eventDay || eventDay === today()) return;
+    if (!$('page-event').classList.contains('hidden') && eventState) loadEvent({ resetId: null });
+    if (!$('page-banners').classList.contains('hidden')) loadBanners();
+  }
+
+  async function requestEvents(body) {
+    eventDay = today();
+    const data = await api('/api/admin/event', body ? { method: 'POST', body } : {});
+    if (!data.ok) throw new Error(data.error || '无法获取活动状态');
+    if (typeof data.eventKey !== 'string' || !Array.isArray(data.schedules) ||
+        !Number.isSafeInteger(data.scheduleVersion) || data.scheduleVersion < 0) {
+      throw new Error('活动状态格式异常');
+    }
+    return data;
+  }
+
+  // 北京日历日按 YYYY-MM-DD 比较，两端均包含，避免浏览器所在时区影响边界。
+  function scheduleInfo(data, id) {
+    const slot = data.schedules.find(s => s.eventId === id);
+    if (!slot) return { label: '未排期', color: 'off', range: '' };
+    const day = today();
+    const range = slot.start + ' 至 ' + slot.end;
+    if (slot.end < day) return { slot, range, label: '已结束', color: 'off' };
+    if (slot.start > day) return { slot, range, label: '待发放', color: 'warn' };
+    return { slot, range, active: true, label: '排期生效中', color: 'on' };
+  }
+
+  function hasLiveSchedule(data) {
+    const day = today();
+    return data.schedules.some(s => s.start <= day && day <= s.end);
+  }
+
+  function datesEdited({ get }) {
+    return ['Start', 'End'].some(name => get(name).value !== get(name).defaultValue);
+  }
+
+  function confirmDiscardDates() {
+    return !themes.some(datesEdited) || confirm('排期日期尚未保存，确定放弃修改？');
+  }
+
+  function renderEvents(data, resetId) {
+    const [current, timestamp] = data.eventKey.split(':');
+    const locked = hasLiveSchedule(data);
+    $('eventTime').textContent = timestamp === '0' ? '' : (current === 'none' ? '撤下时间：' : '发放时间：') +
+      beijingTime(timestamp).slice(0, 16).replace('T', ' ');
+    for (const theme of themes) {
+      const { id, get } = theme;
+      const issued = current === id;
+      const plan = scheduleInfo(data, id);
+      get('Status').className = 'tag ' + (issued ? 'on' : 'off');
+      get('Status').textContent = issued ? '发放中' : current === 'none' && timestamp !== '0' ? '已撤下' : '未发放';
+      get('Plan').className = 'tag ' + plan.color;
+      get('Plan').textContent = plan.label;
+      get('Range').textContent = plan.range;
+      // 另一张卡上的未保存输入不能随本次提交丢失。
+      const keepDraft = resetId !== 'all' && resetId !== id && datesEdited(theme);
+      for (const name of ['Start', 'End']) {
+        const input = get(name);
+        input.defaultValue = plan.slot ? plan.slot[name.toLowerCase()] : '';
+        if (!keepDraft) input.value = input.defaultValue;
+        input.disabled = false;
+      }
+      get('Save').textContent = plan.slot ? '更改排期' : '保存排期';
+      get('Save').disabled = false;
+      get('Cancel').disabled = !plan.slot;
+      get('Issue').textContent = issued ? '重新发放' : '发放';
+      get('Issue').disabled = locked || (!issued && current !== 'none');
+      get('Withdraw').disabled = locked || !issued;
+    }
+  }
+
+  async function loadEvent({ body, success, resetId = 'all' } = {}) {
+    if ($('eventRefresh').disabled) return;
+    $('eventRefresh').disabled = true;
+    setMsg($('eventMessage'), '');
+    for (const { get } of themes) {
+      for (const name of ['Start', 'End', 'Save', 'Cancel', 'Issue', 'Withdraw']) get(name).disabled = true;
+      const image = get('Image');
+      if (!image.src || (image.complete && !image.naturalWidth)) image.src = image.dataset.src;
+    }
+    try {
+      eventState = await requestEvents(body);
+      renderEvents(eventState, resetId);
+      if (success) setMsg($('eventMessage'), success, true);
+    } catch (err) {
+      eventState = null;
+      for (const { get } of themes) {
+        get('Status').className = 'tag warn';
+        get('Status').textContent = '状态待刷新';
+        get('Plan').className = 'tag off';
+        get('Plan').textContent = '排期待刷新';
+        get('Range').textContent = '';
+      }
+      $('eventTime').textContent = '';
+      setMsg($('eventMessage'), err.message);
+    } finally {
+      $('eventRefresh').disabled = false;
+    }
+  }
+
+  function changeEvent({ id, get }, action) {
+    if (!eventState || $('eventRefresh').disabled) return;
+    const { eventKey, schedules, scheduleVersion } = eventState;
+    const body = { eventId: id, action, expectedKey: eventKey };
+    const title = '「' + get('Title').textContent + '」';
+    let label = eventActions[action], detail = '';
+    const scheduling = action === 'schedule' || action === 'cancel';
+    if (scheduling) {
+      body.expectedVersion = scheduleVersion;
+      const plan = scheduleInfo(eventState, id);
+      const day = today();
+      if (action === 'schedule') {
+        const start = get('Start').value, end = get('End').value;
+        const fail = text => setMsg($('eventMessage'), title + text);
+        if (![start, end].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d))) return fail('请选择完整的开始和结束日期');
+        if (start > end) return fail('结束日期不能早于开始日期');
+        if (end < day) return fail('结束日期不能早于北京时间今天');
+        const conflict = schedules.find(s => s.eventId !== id && start <= s.end && end >= s.start);
+        if (conflict) {
+          const other = themes.find(t => t.id === conflict.eventId);
+          return fail(`与「${other ? other.get('Title').textContent : conflict.eventId}」排期冲突（${conflict.start} 至 ${conflict.end}）`);
+        }
+        body.start = start;
+        body.end = end;
+        label = plan.slot ? '更改' : '保存';
+        detail = `北京时间 ${start} 至 ${end}，含结束日全天。`;
+        if (start <= day) {
+          detail += '保存后立即生效。';
+          if (!plan.active && !eventKey.startsWith('none:')) detail += '排期将接管当前手动发放。';
+        }
+      } else {
+        detail = '北京时间 ' + plan.range + '。';
+      }
+      if (plan.active && (action === 'cancel' || body.start > day)) detail += '当前生效的主题将立即撤下。';
+    } else if (hasLiveSchedule(eventState)) {
+      return setMsg($('eventMessage'), '排期生效中，不能手动发放或撤下，请刷新状态。');
+    } else if (action === 'reissue') {
+      detail = '这会开启新一轮发放，已收到本轮主题的客户端也会再次收到。';
+    }
+    const operation = label + title + (scheduling ? '的排期' : '');
+    if (!confirm('确定' + operation + '？' + detail)) return;
+    return loadEvent({ body, success: '已' + operation, resetId: scheduling ? id : null });
+  }
+  $('eventRefresh').addEventListener('click', () => confirmDiscardDates() && loadEvent());
+  for (const theme of themes) {
+    const { get, id } = theme;
+    get('Save').addEventListener('click', () => changeEvent(theme, 'schedule'));
+    get('Cancel').addEventListener('click', () => changeEvent(theme, 'cancel'));
+    get('Issue').addEventListener('click', () => changeEvent(theme, eventState.eventKey.startsWith(id + ':') ? 'reissue' : 'issue'));
+    get('Withdraw').addEventListener('click', () => changeEvent(theme, 'withdraw'));
+  }
+
   // ---------- 公告 ----------
+  const annTypes = new Map(Array.from($('annType').options, opt => [opt.value, opt.textContent]));
   function loadAnnouncements() {
     api('/api/admin/announcements').then(function (data) {
       if (!data || !data.ok) return;
@@ -943,18 +1550,23 @@
   function resetAnnForm() {
     editingAnnId = '';
     $('annFormTitle').textContent = '新增公告';
+    $('annType').value = 'notice';
     $('annTitle').value = '';
     $('annContent').value = '';
     $('annEnabled').checked = true;
-    $('annCancel').classList.add('hidden');
     setMsg($('annMsg'), '');
   }
 
   function renderAnnouncements() {
-    const rows = announcements.map(function (a) {
+    const search = $('annSearch').value.trim().toLowerCase();
+    const filter = $('annFilter').value;
+    const rows = announcements.filter(a =>
+      (!filter || filter === (a.enabled === false ? 'off' : 'on')) &&
+      (!search || [a.title,a.content].some(s => String(s || '').toLowerCase().includes(search)))
+    ).map(function (a) {
       const preview = String(a.content || '').replace(/\s+/g, ' ').slice(0, 60);
       return '<tr>' +
-        '<td><b>' + esc(a.title) + '</b>' + (preview ? '<div class="subline">' + esc(preview) + '</div>' : '') + '</td>' +
+        '<td><span class="tag">' + esc(annTypes.get(a.type) || '公告') + '</span> <b>' + esc(a.title) + '</b>' + (preview ? '<div class="subline">' + esc(preview) + '</div>' : '') + '</td>' +
         '<td>' + esc(fmtTime(a.createdAt)) + '</td>' +
         '<td>' + (a.enabled !== false ? '<span class="tag on">已发布</span>' : '<span class="tag off">已停用</span>') + '</td>' +
         '<td><div class="row-actions">' +
@@ -963,8 +1575,8 @@
           '<button class="btn mini danger" data-ann-del="' + esc(a.id) + '">删除</button>' +
         '</div></td></tr>';
     });
-    $('annRows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" class="empty">暂无公告</td></tr>';
-    $('annCount').textContent = '共 ' + announcements.length + ' 条';
+    $('annRows').innerHTML = rows.join('') || `<tr><td colspan="4" class="empty">${search || filter ? '没有符合条件的公告' : '暂无公告'}</td></tr>`;
+    $('annCount').textContent = '共 ' + rows.length + ' 条';
   }
 
   $('annSave').addEventListener('click', function () {
@@ -974,16 +1586,17 @@
     $('annSave').disabled = true;
     api('/api/admin/announcements', {
       method: 'POST',
-      body: { id: editingAnnId || undefined, title: title, content: content, enabled: $('annEnabled').checked }
+      body: { id: editingAnnId || undefined, type: $('annType').value, title: title, content: content, enabled: $('annEnabled').checked }
     }).then(function (data) {
       if (!data || !data.ok) throw new Error((data && data.error) || '保存失败');
-      resetAnnForm();
+      $('annDialog').close();
+      $('annFilter').value = $('annSearch').value = '';
       loadAnnouncements();
-      setMsg($('annMsg'), '已保存', true);
     }).catch(function (err) { setMsg($('annMsg'), err.message || '保存失败'); })
       .then(function () { $('annSave').disabled = false; });
   });
-  $('annCancel').addEventListener('click', resetAnnForm);
+  $('annFilter').addEventListener('change', renderAnnouncements);
+  $('annSearch').addEventListener('input', renderAnnouncements);
   $('annRefresh').addEventListener('click', loadAnnouncements);
   $('annRows').addEventListener('click', function (e) {
     const edit = e.target.closest('[data-ann-edit]');
@@ -993,11 +1606,12 @@
       const a = announcements.find(function (x) { return x.id === edit.dataset.annEdit; });
       if (!a) return;
       editingAnnId = a.id;
-      $('annFormTitle').textContent = '编辑公告 · ' + a.title;
+      $('annFormTitle').textContent = '编辑公告';
+      $('annType').value = annTypes.has(a.type) ? a.type : 'notice';
       $('annTitle').value = a.title || '';
       $('annContent').value = a.content || '';
       $('annEnabled').checked = a.enabled !== false;
-      $('annCancel').classList.remove('hidden');
+      openAnn('annTitle');
       return;
     }
     if (toggle) {
@@ -1005,7 +1619,7 @@
       if (!a) return;
       api('/api/admin/announcements', {
         method: 'POST',
-        body: { id: a.id, title: a.title, content: a.content, enabled: a.enabled === false }
+        body: { id: a.id, type: a.type, title: a.title, content: a.content, enabled: a.enabled === false }
       }).then(function (data) {
         if (!data || !data.ok) throw new Error((data && data.error) || '操作失败');
         loadAnnouncements();
@@ -1130,6 +1744,17 @@
       .catch(function () { showAuth(false); });
   }
 
+  if (typeof ResizeObserver !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !$('appView').classList.contains('hidden')) {
+        loadOverview();
+        refreshEventDay();
+      }
+    });
+    const observer = new ResizeObserver(() => { drawTrend(); renderSnapshots(); });
+    observer.observe($('ovChart'));
+    observer.observe($('ovRecent').closest('.table-wrap'));
+  }
   bootstrap();
 })();
 </script>

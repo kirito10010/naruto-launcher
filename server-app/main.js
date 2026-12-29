@@ -34,12 +34,19 @@ const LEGACY_STATS_FILE = path.join(CONFIG_DIR, 'stats.json');
 const DASHBOARD_FILE = path.join(__dirname, 'dashboard.html');
 const ADMIN_FILE = path.join(__dirname, 'index.html');
 const REVIEW_FILE = path.join(__dirname, 'ban-review.html');
+const galleryDir = path.join(app.isPackaged ? process.resourcesPath : path.dirname(__dirname), 'images');
+const gallery = require(path.join(galleryDir, 'banners.json'));
+const banners = new Map(gallery.items.map(item => [item.id, item]));
+const sendBannerPreview = require(path.join(__dirname, 'banner-preview.js'))(nativeImage, send);
+const eventSchedule = require(path.join(__dirname, 'event-schedule.js'));
 
 const DEFAULT_CONFIG = {
   port: 10001,
   admin: { salt: '', hash: '' },
   blocklist: [],
   announcements: [],
+  bannerId: gallery.defaultId,
+  ...eventSchedule.normalize({}),
   banLogs: [],
   banRequests: [],
   mail: {
@@ -97,6 +104,8 @@ function loadConfig() {
     try { fs.renameSync(CONFIG_FILE, CONFIG_FILE + '.bad'); } catch (_) {}
     config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
   }
+  syncEvent();
+  armEventTimer();
 }
 
 function normalizeConfig(data) {
@@ -118,6 +127,10 @@ function normalizeConfig(data) {
     .filter(Boolean)
     .slice(0, MAX_BLOCKLIST);
 
+  // 旧版曾允许把节日图设为普通主图；只回退主图，不推断或修改活动。
+  const banner = banners.get(data.bannerId);
+  if (banner && !banner.eventId) out.bannerId = banner.id;
+  Object.assign(out, eventSchedule.normalize(data));
   out.announcements = (Array.isArray(data.announcements) ? data.announcements : [])
     .map(normalizeAnnouncement)
     .filter(Boolean)
@@ -137,15 +150,20 @@ function normalizeConfig(data) {
   return out;
 }
 
-function saveConfig() {
+function saveConfig(candidate = config) {
   try {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
-    const json = JSON.stringify(config, null, 2);
+    const json = JSON.stringify(candidate, null, 2);
     const tmp = CONFIG_FILE + '.tmp';
     try {
       fs.writeFileSync(tmp, json, 'utf8');
       fs.renameSync(tmp, CONFIG_FILE);
     } catch (e) {
+      // 活动变更必须原子替换，不能直接覆盖时写坏上一份排期。
+      if (candidate !== config) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return false;
+      }
       // Windows 目标被占用时退化为直接覆盖
       fs.writeFileSync(CONFIG_FILE, json, 'utf8');
       try { fs.unlinkSync(tmp); } catch (_) {}
@@ -187,6 +205,10 @@ function randomId() {
 }
 
 
+const NEWS_TYPES = new Map([
+  ['notice', '公告'], ['update', '版本更新'], ['event', '活动前瞻'],
+  ['guide', '实用指南'], ['other', '其他资讯']
+]);
 function normalizeAnnouncement(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const title = String(raw.title || '').trim().slice(0, 100);
@@ -195,7 +217,8 @@ function normalizeAnnouncement(raw) {
   const now = Date.now();
   return {
     id: String(raw.id || '').trim().slice(0, 32) || randomId(),
-    title: title || '公告',
+    type: NEWS_TYPES.has(raw.type) ? raw.type : 'notice',
+    title: title || NEWS_TYPES.get(raw.type) || '公告',
     content: content,
     enabled: raw.enabled !== false,
     createdAt: Number(raw.createdAt) || now,
@@ -454,6 +477,86 @@ function sessionCookie(token) {
   return 'hyol_admin=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(SESSION_TTL / 1000);
 }
 
+
+// A new process starts a new revision, so reconnecting clients also refresh after a restart.
+let eventTimer = null;
+function armEventTimer() {
+  if (!config.schedules.length) {
+    if (eventTimer) clearTimeout(eventTimer);
+    eventTimer = null;
+    return;
+  }
+  if (eventTimer) return;
+  const now = Date.now();
+  eventTimer = setTimeout(() => {
+    eventTimer = null;
+    syncEvent();
+    armEventTimer();
+  }, eventSchedule.nextMidnight(now) - now);
+  eventTimer.unref();
+}
+
+function commitEvent(result, action, req) {
+  if (result.error) return result;
+  const { patch } = result;
+  if (!patch) return null;
+  const previous = config.eventKey;
+  if (!saveConfig({ ...config, ...patch })) return { status: 500, error: '保存失败' };
+  Object.assign(config, patch);
+  const { eventKey, schedules, scheduleVersion } = config;
+  if (patch.schedules) armEventTimer();
+  if (previous !== eventKey) publishChange({ eventKey });
+  const detail = { previous, eventKey };
+  if (patch.schedules) Object.assign(detail, { schedules, scheduleVersion });
+  audit('event-' + action, detail, req);
+  return null;
+}
+
+function syncEvent(now = Date.now()) {
+  if (!config.schedules.length && !config.scheduledEventId) return null;
+  return commitEvent(eventSchedule.reconcile(config, now), 'sync');
+}
+
+function adminEvent(req, res, body) {
+  // POST 在收完请求体后再取时间和校验快照，避免跨零点或并发提交覆盖新状态。
+  const now = Date.now();
+  let failure = syncEvent(now);
+  if (!failure && body) failure = commitEvent(eventSchedule.change(config, body, now), body.action, req);
+  const { eventKey, schedules, scheduleVersion } = config;
+  const snapshot = { ok: !failure, eventKey, schedules, scheduleVersion };
+  if (failure) return send(res, failure.status, { ...snapshot, error: failure.error });
+  return send(res, 200, snapshot);
+}
+
+let newsVersion = randomId();
+const subscribers = new Set();
+function publishChange(change) {
+  const message = 'data: ' + JSON.stringify(change) + '\n\n';
+  for (const res of subscribers) {
+    if (!res.write(message)) res.destroy();
+  }
+}
+function newsChanged() {
+  newsVersion = randomId();
+  publishChange({ newsVersion });
+}
+function subscribeLauncher(res) {
+  if (subscribers.size >= 2000) return send(res, 503, { ok: false });
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
+    'Access-Control-Allow-Origin': '*', 'X-Accel-Buffering': 'no'
+  });
+  subscribers.add(res);
+  res.on('close', () => subscribers.delete(res));
+  res.on('error', () => res.destroy());
+  res.write('retry: 5000\ndata: ' + JSON.stringify({ bannerId: config.bannerId, newsVersion, eventKey: config.eventKey }) + '\n\n');
+}
+setInterval(() => {
+  syncEvent();
+  for (const res of subscribers) {
+    if (!res.write(': keepalive\n\n')) res.destroy();
+  }
+}, 25000).unref();
 
 function publicAnnouncements() {
   return config.announcements
@@ -1323,14 +1426,61 @@ function handleRequest(req, res) {
     });
   }
 
+  if (req.method === 'GET' && p === '/api/launcher-events') {
+    syncEvent();
+    return subscribeLauncher(res);
+  }
+
+  if (p === '/api/admin/event') {
+    if (!requireAdmin(req, res)) return;
+    if (req.method === 'GET') return adminEvent(req, res);
+    if (req.method !== 'POST') return send(res, 405, { ok: false, error: '不支持的请求方式' });
+    return readJsonBody(req, res, body => adminEvent(req, res, body));
+  }
+
+  if (req.method === 'GET' && p === '/api/admin/banners') syncEvent();
+  if (p === '/api/admin/banners' || p === '/api/admin/banner-preview') {
+    if (!requireAdmin(req, res)) return;
+    if (req.method === 'GET' && p === '/api/admin/banner-preview') {
+      const item = banners.get(u.searchParams.get('id'));
+      if (!item) return send(res, 404, { ok: false });
+      return sendBannerPreview(req, res, path.join(galleryDir, item.file));
+    }
+    if (req.method === 'GET') {
+      return send(res, 200, { ok: true, bannerId: config.bannerId, eventKey: config.eventKey,
+        items: gallery.items.map(({ id, name, eventId }) => ({ id, name, eventId: eventId || '' })) });
+    }
+    if (req.method === 'POST' && p === '/api/admin/banners') {
+      return readJsonBody(req, res, data => {
+        const item = banners.get(data.bannerId);
+        if (item && item.eventId) {
+          return send(res, 400, { ok: false, error: '节日主图请通过活动发放' });
+        }
+        if (!item || !fs.existsSync(path.join(galleryDir, item.file))) {
+          return send(res, 400, { ok: false, error: '主图不存在' });
+        }
+        const previous = config.bannerId;
+        config.bannerId = item.id;
+        if (!saveConfig()) {
+          config.bannerId = previous;
+          return send(res, 500, { ok: false, error: '保存失败' });
+        }
+        publishChange({ bannerId: item.id });
+        audit('banner-change', { id: item.id }, req);
+        return send(res, 200, { ok: true, bannerId: item.id });
+      });
+    }
+  }
+
   if (req.method === 'GET' && p === '/api/announcements') {
     const list = publicAnnouncements().map((a) => ({
       id: a.id,
+      type: a.type,
       title: a.title,
       content: a.content,
       createdAt: a.createdAt
     }));
-    return send(res, 200, { ok: true, announcements: list });
+    return send(res, 200, { ok: true, announcements: list, newsVersion });
   }
 
   if (req.method === 'POST' && p === '/api/credential-purged') {
@@ -1487,28 +1637,24 @@ function handleRequest(req, res) {
       const title = String(data.title || '').trim().slice(0, 100);
       const content = String(data.content || '').slice(0, 20000);
       if (!title && !content) return send(res, 400, { ok: false, error: '标题和内容不能都为空' });
-      let entry = id ? config.announcements.find((a) => a.id === id) : null;
-      if (entry) {
-        entry.title = title || '公告';
-        entry.content = content;
-        entry.enabled = data.enabled !== false;
-        entry.updatedAt = now;
-      } else {
-        entry = normalizeAnnouncement({
-          id: randomId(),
-          title: title || '公告',
-          content: content,
-          enabled: data.enabled !== false,
-          createdAt: now,
-          updatedAt: now
-        });
-        if (!entry) return send(res, 400, { ok: false, error: '公告内容无效' });
-        config.announcements.push(entry);
-        if (config.announcements.length > MAX_ANNOUNCEMENTS) {
-          config.announcements = config.announcements.slice(-MAX_ANNOUNCEMENTS);
-        }
+      const existing = id ? config.announcements.find((a) => a.id === id) : null;
+      const entry = normalizeAnnouncement({
+        id: existing && existing.id,
+        type: data.type === undefined && existing ? existing.type : data.type,
+        title, content, enabled: data.enabled,
+        createdAt: existing ? existing.createdAt : now,
+        updatedAt: now
+      });
+      if (!entry) return send(res, 400, { ok: false, error: '资讯内容无效' });
+      const previous = config.announcements;
+      config.announcements = existing
+        ? previous.map(item => item === existing ? entry : item)
+        : previous.concat(entry).slice(-MAX_ANNOUNCEMENTS);
+      if (!saveConfig()) {
+        config.announcements = previous;
+        return send(res, 500, { ok: false, error: '保存失败' });
       }
-      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
+      newsChanged();
       audit('announcement-upsert', { id: entry.id }, req);
       return send(res, 200, { ok: true, announcement: entry });
     });
@@ -1518,10 +1664,14 @@ function handleRequest(req, res) {
     if (!requireAdmin(req, res)) return;
     return readJsonBody(req, res, (data) => {
       const id = String(data.id || '').trim();
-      const before = config.announcements.length;
-      config.announcements = config.announcements.filter((a) => a.id !== id);
-      const removed = config.announcements.length !== before;
-      if (!saveConfig()) return send(res, 500, { ok: false, error: '保存失败' });
+      const previous = config.announcements;
+      config.announcements = previous.filter((a) => a.id !== id);
+      const removed = config.announcements.length !== previous.length;
+      if (!saveConfig()) {
+        config.announcements = previous;
+        return send(res, 500, { ok: false, error: '保存失败' });
+      }
+      if (removed) newsChanged();
       audit('announcement-delete', { id: id }, req);
       return send(res, 200, { ok: true, removed: removed });
     });
@@ -1630,9 +1780,11 @@ function handleRequest(req, res) {
       ensureBucket();
       bucketSeen.set(id, version);
 
+      syncEvent();
       return send(res, 200, Object.assign({ ok: true }, displayTotals(Date.now()), {
         clients: clients.size,
         versions: currentVersionCounts(),
+        bannerId: config.bannerId, newsVersion, eventKey: eventSchedule.reportKey(config.eventKey, version),
         blocklistVersion: blocklistVersion(activeBlockEntries())
       }));
     });
@@ -1680,6 +1832,8 @@ function startServer() {
 }
 
 function stopServer() {
+  for (const res of subscribers) res.end();
+  subscribers.clear();
   if (server) {
     try { server.close(); } catch (e) {}
     server = null;

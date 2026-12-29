@@ -1,63 +1,100 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; scrollbar-width: none; -ms-overflow-style: none; }
-  *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
-  html, body { overflow: hidden; background: #ffffff; }
+  :root {
+    --bg: #f7f8fa; --surface: #fff; --hover: #edf0f3;
+    --text: #202730; --secondary: #586474; --line: #dde2e8; --border: #cbd2db;
+    --accent: #08776d; --accent-hover: #06665e; --on-accent: #fff; --tint: #def3ee;
+    --warning: #9a4215; --warning-bg: #fff1e3; --warning-line: #efd0b2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191c21; --surface: #252930; --hover: #303640;
+      --text: #f0f3f7; --secondary: #b0bac8; --line: #343a43; --border: #48515e;
+      --accent: #66dfca; --accent-hover: #89ebd9; --on-accent: #102d29; --tint: #1d3936;
+      --warning: #ffc18c; --warning-bg: #372a21; --warning-line: #63452e;
+    }
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { overflow: hidden; background: var(--bg); }
   body {
-    font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;
-    color: #2c3e50;
+    font: 13px/1.5 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    color: var(--text);
     padding: 20px 22px 18px;
     user-select: none;
   }
-  .title { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .title { display: flex; align-items: center; gap: 8px; font-size: 17px; line-height: 24px; }
+  #titleText, .badge.force { flex: none; }
+  #latest, .versions b {
+    min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
   .badge {
-    background: #e74c3c; color: #fff; font-size: 11px;
-    padding: 2px 8px; border-radius: 9px; font-weight: 400;
+    padding: 0 8px; border-radius: 10px;
+    font-size: 12px; line-height: 20px; font-weight: 600;
+    background: var(--tint); color: var(--accent);
   }
-  .versions { margin-top: 8px; font-size: 12.5px; color: #7f8c8d; }
-  .versions b { color: #2c3e50; font-weight: 600; }
-  .badge.force { display: none; background: #c0392b; }
+  .versions {
+    display: flex; align-items: center; gap: 6px; margin-top: 8px;
+    font-size: 12.5px; color: var(--secondary); white-space: nowrap;
+  }
+  .versions b { color: var(--text); font-weight: 600; }
+  .badge.force { display: none; background: var(--warning-bg); color: var(--warning); }
   .force-tip {
-    display: none; margin-top: 9px; padding: 7px 10px; border-radius: 6px;
-    background: #fdecea; border: 1px solid #f6c8c2; color: #c0392b;
-    font-size: 12.5px; line-height: 1.6;
+    display: none; margin-top: 10px; padding: 7px 10px; border-radius: 8px;
+    background: var(--warning-bg); border: 1px solid var(--warning-line); color: var(--warning);
+    font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere;
   }
-  .force-hint { display: none; margin-top: 12px; font-size: 11.5px; color: #95a5a6; }
+  .force-hint { display: none; margin-top: 12px; font-size: 12px; color: var(--secondary); }
   body.force .badge.force { display: inline-block; }
   body.force .force-tip,
   body.force .force-hint { display: block; }
   body.force #later { display: none; }
   body.force #exitApp { display: inline-block; }
 
-  .divider { height: 1px; background: #eceff1; margin: 14px 0 12px; }
-  .notes-label { font-size: 12.5px; color: #95a5a6; margin-bottom: 6px; }
+  .notes-label {
+    margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line);
+    font-size: 13px; font-weight: 600;
+  }
   .notes {
-    font-size: 13px; line-height: 1.7; color: #34495e;
-    white-space: pre-wrap; word-break: break-word;
+    /* 与 fitHeight 中的 LINE_H 一致，说明区本身不加内边距。 */
+    font-size: 13px; line-height: 1.7; color: var(--secondary);
+    white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
   }
-  .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .buttons { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
   button {
-    font-family: inherit; font-size: 13px; padding: 8px 18px;
-    border-radius: 6px; border: 1px solid #dcdfe6;
-    background: #fff; color: #5a6c7d; cursor: pointer; outline: none;
+    font: inherit; line-height: 18px; padding: 8px 16px; white-space: nowrap;
+    border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, transform .1s ease;
   }
-  button:hover { background: #f5f7fa; }
-  button.primary { background: #3498db; border-color: #3498db; color: #fff; font-weight: 600; }
-  button.primary:hover { background: #2f89c5; }
+  #later, #exitApp {
+    margin-right: auto; padding: 8px; background: transparent;
+    color: var(--secondary); border-color: transparent;
+  }
+  body.force button { padding: 8px 10px; }
   #exitApp { display: none; }
-
+  button:hover, #later:hover, #exitApp:hover { background: var(--hover); color: var(--text); }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600;
+  }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:active { transform: translateY(1px); }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
+    button:active { transform: none; }
+  }
 </style>
 </head>
 <body>
-  <div class="title"><span id="titleText">发现新版本</span> <span class="badge" id="latest">v-</span><span class="badge force">必须更新</span></div>
-  <div class="versions">当前版本 <b id="cur">v-</b> &nbsp;→&nbsp; 最新版本 <b id="new">v-</b></div>
+  <h1 class="title"><span id="titleText">发现新版本</span><span class="badge" id="latest">v-</span><span class="badge force">必须更新</span></h1>
+  <div class="versions">当前版本 <b id="cur">v-</b> <span aria-hidden="true">→</span> 最新版本 <b id="new">v-</b></div>
   <div class="force-tip" id="forceTip"></div>
-  <div class="divider"></div>
-  <div class="notes-label">更新内容</div>
+  <h2 class="notes-label">更新内容</h2>
   <div class="notes" id="notes"></div>
   <div class="force-hint">关闭窗口将退出启动器，未更新前无法进入游戏。</div>
   <div class="buttons">
@@ -83,9 +120,12 @@
     const force = !!(info && info.force);
     document.body.classList[force ? 'add' : 'remove']('force');
     document.getElementById('titleText').textContent = force ? '必须更新后才能使用' : '发现新版本';
-    document.getElementById('cur').textContent = 'v' + (info.current || '');
-    document.getElementById('new').textContent = 'v' + (info.latest || '');
-    document.getElementById('latest').textContent = 'v' + (info.latest || '');
+    const current = 'v' + (info.current || '-');
+    const latest = 'v' + (info.latest || '-');
+    for (const id of ['cur', 'new', 'latest']) {
+      const version = document.getElementById(id);
+      version.textContent = version.title = id === 'cur' ? current : latest;
+    }
     const updateBtn = document.getElementById('update');
     const siteBtn = document.getElementById('downloadSite');
     updateBtn.textContent = force ? '立即更新（必须）' : '立即更新';
@@ -94,15 +134,20 @@
       siteBtn.classList.add('primary');
       siteBtn.textContent = '前去下载（更快更省）';
       updateBtn.classList.remove('primary');
-      const min = info.minSupported ? ('最低支持版本 v' + info.minSupported) : '最低支持版本已提高';
-      document.getElementById('forceTip').textContent =
-        '当前版本 v' + (info.current || '') + ' 已低于' + min + '，必须更新到最新版本才能继续使用。';
+      const tip = document.getElementById('forceTip');
+      const min = info.minSupported ? ' v' + info.minSupported : '';
+      tip.title = '当前版本 ' + current + ' 已低于最低支持版本' + min + '，必须更新到最新版本才能继续使用。';
+      // 异常长的版本号不能挤掉强更说明和操作区。
+      tip.textContent = current.length + min.length > 36
+        ? '当前版本已低于最低支持版本，必须更新到最新版本才能继续使用。'
+        : tip.title;
     } else {
       siteBtn.classList.remove('primary');
       siteBtn.textContent = '前去下载';
       updateBtn.classList.add('primary');
     }
-    document.getElementById('notes').textContent = info.notes || '暂无更新说明';
+    const notes = String(info.notes || '');
+    document.getElementById('notes').textContent = notes.trim() ? notes : '暂无更新说明';
     maxH = info.maxHeight || maxH;
     requestAnimationFrame(fitHeight);
   }

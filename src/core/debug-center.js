@@ -479,49 +479,57 @@ function setupUrlBridge() {
 function renderHtml() {
   return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>调试中心</title><style>' +
     '*{margin:0;padding:0;box-sizing:border-box}' +
-    ':root{--bg:linear-gradient(160deg,#d6f5ec 0%,#e6fbf4 100%);--panel:rgba(255,255,255,.88);--border:rgba(13,148,136,.20);--text:#1e2a37;--sub:#7c8794;--accent:#0d9488;--accent2:#2dd4bf;--accentText:#fff;--hover:rgba(13,148,136,.12);--shadow:rgba(13,148,136,.25)}' +
+    ':root{--bg:#f4f5f7;--panel:#fff;--border:#d7dce3;--text:#202833;--sub:#586474;--accent:#08766e;--hover:rgba(116,128,147,.12);--shadow:rgba(25,34,48,.08);--danger:#b42332;--warn:#995109;--success:#167144}' +
+    '@media (prefers-color-scheme:dark){:root{--bg:#181b20;--panel:#22262d;--border:#414954;--text:#edf0f4;--sub:#b2bdcb;--accent:#65d6c6;--hover:rgba(166,180,201,.14);--shadow:rgba(0,0,0,.2);--danger:#ff9da6;--warn:#f7c376;--success:#78dba7}}' +
+    '::-webkit-scrollbar{width:8px;height:8px}' +
+    '::-webkit-scrollbar-thumb{background:rgba(128,140,158,.5);border:2px solid transparent;background-clip:padding-box;border-radius:8px}' +
+    '::-webkit-scrollbar-thumb:hover{background-color:var(--sub)}::-webkit-scrollbar-corner{background:transparent}' +
     'html,body{height:100%;background:var(--bg);color:var(--text);font-family:"Microsoft YaHei",Consolas,sans-serif;font-size:12px}' +
     'body{display:flex;flex-direction:column;overflow:hidden}' +
     '.top{display:flex;align-items:center;gap:10px;padding:7px 8px 7px 12px;border-bottom:1px solid var(--border);background:var(--panel);flex-wrap:wrap;-webkit-app-region:drag;user-select:none}' +
     '.dc-title{font-size:13.5px;font-weight:600;letter-spacing:.3px;margin-right:2px}' +
-    '.tabs{display:flex;gap:4px;-webkit-app-region:no-drag}' +
-    '.tab{height:28px;padding:0 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--sub);font-size:12px;cursor:pointer;font-family:inherit}' +
+    '.tabs{display:flex;min-width:0;gap:4px;-webkit-app-region:no-drag}' +
+    '.tab{height:28px;padding:0 12px;border-color:transparent;background:transparent;color:var(--sub);font-size:12px}' +
     '.tab:hover{color:var(--text);background:var(--hover)}' +
-    '.tab.active{color:var(--accent);background:var(--hover);border-color:var(--border);font-weight:600}' +
-    '.top-right{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;-webkit-app-region:no-drag}' +
+    '.tab.active,.tab.active:hover{color:var(--accent);background:var(--hover);border-color:currentColor;font-weight:600}' +
+    '.top-right{display:flex;align-items:center;min-width:0;max-width:100%;gap:8px;margin-left:auto;flex-wrap:wrap;-webkit-app-region:no-drag}' +
     '.dot{width:8px;height:8px;border-radius:50%;background:#94a3b8;flex:0 0 8px}' +
     '.dot.on{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.15)}' +
     '.dot.pause{background:#eab308}.dot.err{background:#ef4444}' +
-    '#state{font-size:12px;color:var(--sub);white-space:nowrap}' +
-    '#file{max-width:260px;font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}' +
-    '#file:hover{color:var(--accent)}' +
-    'button{height:26px;padding:0 10px;border:1px solid var(--border);border-radius:7px;background:var(--panel);color:var(--text);font-size:11px;cursor:pointer;font-family:inherit}' +
-    'button:hover{background:var(--hover);color:var(--accent)}' +
-    'button:disabled{opacity:.45;cursor:not-allowed}' +
+    '#state,#file,button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '#state{max-width:100%;color:var(--sub)}' +
+    '#file{max-width:260px;font-size:11px;color:var(--sub);cursor:pointer}' +
+    '#file:hover{color:var(--accent);text-decoration:underline}' +
+    'button{height:26px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--text);font-size:11px;cursor:pointer;font-family:inherit}' +
+    'button:enabled:hover{background:var(--hover);border-color:var(--sub)}' +
+    'button:disabled{opacity:.55;cursor:not-allowed}' +
+    'button:focus,input:focus{outline:2px solid var(--accent);outline-offset:2px}' +
     '.winbtn{width:32px;height:24px;padding:0;border:none;background:transparent;color:var(--sub);border-radius:6px;font-size:14px;cursor:pointer;-webkit-app-region:no-drag}' +
     '.winbtn:hover{background:var(--hover);color:var(--text)}' +
-    '.winbtn.close:hover{background:#ef4444;color:#fff}' +
-    '.pane{flex:1;min-height:0;display:none;flex-direction:column}' +
+    '.winbtn.close:hover{background:#c83240;color:#fff}' +
+    '.pane{flex:1;min-width:0;min-height:0;display:none;flex-direction:column}' +
     '.pane.active{display:flex}' +
     '.bar2{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);background:var(--panel);flex-wrap:wrap}' +
-    '#filter{height:26px;width:220px;padding:0 8px;border:1px solid var(--border);border-radius:7px;background:rgba(255,255,255,.65);color:var(--text);font-size:11px;outline:none;font-family:inherit}' +
-    '#filter:focus{border-color:var(--accent)}' +
-    '#log{flex:1;overflow:auto;padding:8px 10px;line-height:1.55}' +
-    '.ln{white-space:pre-wrap;word-break:break-word;padding:1px 0}' +
-    '.ln .t{color:var(--sub)}.ln.INFO .lv{color:var(--accent)}.ln.WARN .lv{color:#b45309}.ln.ERROR .lv{color:#dc2626}' +
-    '.ln .src{color:var(--accent2)}.ln .msg{color:var(--text)}' +
-    '#log::-webkit-scrollbar,.tablewrap::-webkit-scrollbar,#envBox::-webkit-scrollbar,.dc-body::-webkit-scrollbar{width:0;height:0;display:none}' +
+    '#filter{height:26px;width:220px;max-width:100%;min-width:0;padding:0 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);caret-color:var(--accent);font-size:11px;font-family:inherit}' +
+    '#filter::placeholder{color:var(--sub);opacity:1}#filter:hover{border-color:var(--sub)}' +
+    '#filter:focus{border-color:var(--accent);background:var(--panel)}' +
+    '#log,.tablewrap,#envBox{flex:1;min-height:0;min-width:0;overflow:auto;background:var(--panel)}' +
+    '#log{padding:8px 10px;line-height:1.55}' +
+    '.ln,#envBox{white-space:pre-wrap;overflow-wrap:anywhere}' +
+    '.ln{padding:1px 0}' +
+    '.ln .t,.ln .src{color:var(--sub)}.ln.INFO .lv{color:var(--accent)}.ln.WARN .lv{color:var(--warn)}.ln.ERROR .lv{color:var(--danger)}' +
     '#tab-url{padding:0}' +
     '#urlFrame{flex:1;width:100%;height:100%;border:0;background:var(--bg);display:block}' +
-    '.tablewrap{flex:1;overflow:auto}' +
     'table{width:100%;border-collapse:collapse;font-size:11px}' +
     'th,td{padding:5px 7px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}' +
-    'th{position:sticky;top:0;background:var(--panel);color:var(--sub);font-weight:500;z-index:1}' +
-    'td{color:var(--text);word-break:break-all}' +
-    '.hit{color:#15803d;font-weight:600}.miss{color:#b91c1c;font-weight:600}' +
+    'th{position:sticky;top:0;background:var(--bg);box-shadow:inset 0 -1px var(--border);color:var(--sub);font-weight:600;z-index:1}' +
+    'th,td:first-child,td:nth-child(3),td:last-child{white-space:nowrap}' +
+    'td,.hint,#toast{overflow-wrap:anywhere}' +
+    'tbody tr:hover{background:var(--hover)}' +
+    '.hit{color:var(--success);font-weight:600}.miss{color:var(--danger);font-weight:600}' +
     '.hint{color:var(--sub);font-size:11px}' +
-    '#envBox{flex:1;overflow:auto;margin:0;padding:10px 12px;background:rgba(255,255,255,.55);color:var(--text);font-size:11px;line-height:1.55;white-space:pre-wrap}' +
-    '#toast{position:fixed;right:14px;bottom:12px;padding:7px 12px;border-radius:7px;background:var(--panel);border:1px solid var(--border);color:var(--text);box-shadow:0 6px 18px var(--shadow);font-size:11px;display:none;max-width:60%;z-index:9}' +
+    '#envBox{margin:0;padding:10px 12px;font-size:11px;line-height:1.55}' +
+    '#toast{position:fixed;right:14px;bottom:12px;padding:7px 12px;border-radius:8px;background:#222b38;border:1px solid var(--border);color:#edf0f4;box-shadow:0 6px 18px var(--shadow);font-size:11px;display:none;max-width:60%;z-index:9}' +
     '</style></head><body>' +
     '<div class="top">' +
       '<span class="dc-title">调试中心</span>' +

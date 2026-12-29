@@ -1,0 +1,180 @@
+* { box-sizing: border-box }
+body {
+  margin: 0; color: #1a282c; font: 14px/1.5 "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --accent: #d94428; --soft: #fff0eb; --line: #e6eae9; --muted: #657377;
+  --pad: clamp(26px, 4%, 76px);
+}
+body[data-theme="1"] { --accent: #087e68; --soft: #e1f6ef }
+body[data-theme="2"] { --accent: #246bb6; --soft: #e5f1ff }
+h1, h2, p { margin: 0 }
+h2 { font-size: 20px }
+small, time { color: var(--muted); font-size: 12px }
+hr { width: 84%; border: 0; border-top: 1px solid var(--line); margin: 15px auto }
+svg { width: 19px; height: 19px; stroke-width: 1.8; flex: none }
+button, select, input { color: inherit; font: inherit }
+button, select, input[type=checkbox] { cursor: pointer }
+button {
+  border: 0; background: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: 8px; border-radius: 6px; padding: 0; white-space: nowrap; transition: background-color .15s, color .15s;
+}
+button:hover { color: var(--accent) }
+button:disabled { opacity: .43; cursor: default }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+button:active:not(:disabled) { transform: translateY(1px) }
+.cut { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tool { width: 34px; height: 34px; color: var(--muted); flex: none }
+.tool:hover:not(:disabled), .option:hover { background: var(--soft) }
+.primary, .multi, .outline, .enter { font-weight: 600; padding: 0 16px; height: 38px }
+.primary { background: var(--accent); color: #fff }
+.primary:hover { color: white; filter: brightness(1.08) }
+.multi, .enter:hover, .nav-item[aria-current] { background: var(--soft); color: var(--accent) }
+.multi:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--accent) }
+.outline, .enter { border: 1px solid var(--line) }
+.enter { font-size: 13px; height: 32px; padding: 0 13px }
+.enter svg, .link svg, footer svg, .channel svg { width: 15px; height: 15px }
+
+#app:not(.standalone) { display: grid; grid-template-columns: 198px minmax(0,1fr) }
+aside {
+  display: flex; flex-direction: column; height: 100vh; position: sticky; top: 0;
+  background: #f6f8f8; border-right: 1px solid var(--line); padding: 0 16px; overflow: auto;
+}
+.brand, .nav-item { display: flex; align-items: center; gap: 13px }
+.brand { height: 112px; min-height: 68px; font-size: 19px; padding-left: 11px; gap: 8px }
+.brand svg { width: 34px; height: 34px; color: var(--accent); stroke-width: 2.5 }
+.nav-item { width: 100%; height: 46px; padding-left: 19px; justify-content: start; margin-bottom: 6px; color: #506064; font-weight: 600 }
+.nav-item:hover { background: #ebefef }
+.bottom { margin-top: auto; padding: 22px 0 28px }
+.bottom small { display: block; padding: 10px 0 0 19px }
+main:not(.home) { width: 100%; max-width: 1060px; margin: 0 auto; padding: 52px var(--pad) }
+main:not(.home) h2 { font-size: 25px; margin-right: auto }
+.home { display: flex; flex-direction: column; min-height: 100vh }
+.hero, .scene {
+  background: #f9f6ed url("../images/naruto-konoha-v1.png") center top / cover no-repeat;
+  display: flex; align-items: center; flex: none;
+}
+.hero { height: clamp(285px, 48vh, 620px); padding-left: var(--pad) }
+h1 { font: 900 60px/1.2 "STKaiti", "KaiTi", "SimSun", serif; text-shadow: 0 1px #182c30 }
+em { font: italic 700 39px Georgia, serif; color: var(--accent); text-shadow: none; margin-left: 6px }
+.meta { display: flex; align-items: center; margin: 16px 0 36px; color: #394949; font-size: 13px }
+.meta span { display: flex; align-items: center; padding-right: 15px; border-right: 1px solid #9caeab }
+.meta span::before { content: ""; background: #169968; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px }
+.channel { flex-direction: row-reverse; margin-left: 15px; font-weight: bold }
+.launch { width: 186px; height: 54px; font-size: 18px; gap: 12px; box-shadow: 0 5px 15px #55372924 }
+.launch svg { fill: currentColor }
+.dashboard { display: grid; grid-template-columns: 1fr 1fr; gap: 7%; padding: 30px var(--pad) 22px }
+section, .identity { min-width: 0 }
+header, .account, .notice, .all, .setting { display: flex; align-items: center; gap: 12px }
+header { justify-content: space-between; margin-bottom: 12px }
+.identity { flex: 1 }
+.account, .notice { min-height: 68px; width: 100%; border-bottom: 1px solid var(--line); border-radius: 0 }
+.notice { justify-content: flex-start; text-align: left }
+.notice time { margin-left: auto }
+.read { color: var(--muted) }
+.avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #ba643a; background: #fff1df }
+.a1 { color: #128067; background: #e1f4ed }
+.a2, .tag2 { color: #396aa4; background: #e8f2ff }
+.a3 { color: #90652f; background: #fcf2d8 }
+.identity small { margin-top: 2px }
+.dashboard section:last-child header { height: 38px }
+.link { color: var(--muted); font-size: 13px; flex-direction: row-reverse; margin-top: 17px }
+.tag { font-size: 12px; padding: 3px 8px; border-radius: 4px; font-weight: 600 }
+.tag0 { background: var(--soft); color: var(--accent) }
+.tag1 { background: #e7f4f1; color: #217362 }
+footer { display: flex; flex-wrap: wrap; margin-top: auto; gap: 26px; padding: 18px var(--pad); color: var(--muted); font-size: 13px }
+footer button:last-child { margin-left: auto }
+.actions, .categories, .setting div, .tabs { display: flex; align-items: center }
+.all { padding: 18px 0; color: var(--muted) }
+input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent) }
+.empty { width: 100%; padding: 35px; color: var(--muted); border: 1px dashed var(--line) }
+.categories { gap: 12px; flex-wrap: wrap; margin: 28px 0 12px }
+.categories button, .tabs button { height: 38px; padding: 0 14px }
+button[aria-pressed=true]:not(.swatch) { background: var(--soft); color: var(--accent); font-weight: bold }
+.setting { justify-content: space-between; min-height: 82px; border-bottom: 1px solid var(--line) }
+.setting div { gap: 10px }
+.swatch, .swatch:hover { width: 29px; height: 29px; color: white; border-radius: 50% }
+.color0 { background: #d94428 }
+.color1 { background: #087e68 }
+.color2 { background: #246bb6 }
+input[type=checkbox].toggle { appearance: none; width: 42px; height: 24px; padding: 3px; border-radius: 12px; background: #9ea8ac }
+.toggle::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: white }
+input[type=checkbox].toggle:checked { background: var(--accent) }
+.toggle:checked::before { margin-left: auto }
+dialog { padding: 24px; color: inherit; border: 0; border-radius: 8px; width: 380px; box-shadow: 0 16px 46px #162e3533 }
+dialog::backdrop { background: #13232a66 }
+dialog p { margin: 14px 0; color: #505d62; overflow-wrap: anywhere }
+.option { display: flex; justify-content: start; width: 100%; padding: 14px; overflow-wrap: anywhere; white-space: normal }
+form label { display: block; margin: 16px 0 }
+form input, select { padding: 8px; border: 1px solid #ced6db; border-radius: 6px; background: white }
+form input { width: 100%; margin-top: 5px }
+#toast:not(:empty) { position: fixed; left: 50%; transform: translateX(-50%); bottom: 30px; padding: 10px 18px; background: #192c32; color: white; border-radius: 6px; pointer-events: none }
+.classic { min-height: 100vh; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px }
+.classic section { width: min(100%,360px); min-height: 640px; padding: 20px; background: #daf5f0; border-radius: 18px; display: flex; flex-direction: column; gap: 18px }
+.classic header:last-child { margin-top: auto }
+.classic .card, .grid button { padding: 16px; background: #ffffffc9; border-radius: 15px }
+.classic .card { height: 110px; font-weight: bold }
+.classic small { margin-left: auto }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.game { display: flex; flex-direction: column; height: 100vh }
+.game header { margin: 0; padding: 8px 14px; gap: 5px }
+.tabs { flex: 1; overflow: auto }
+.tabs button { flex: none; max-width: 180px }
+.scene { flex: 1; padding: var(--pad); background-position: 70% center }
+.scene div { background: #fffffff2; padding: 24px; border-radius: 8px; overflow-wrap: anywhere }
+.scene h2 { margin: 5px 0 16px }
+.focus header { position: fixed; right: 8px; top: 8px; padding: 4px; background: white; border-radius: 6px }
+.focus header > :not(:last-child), .focus .scene div { display: none }
+@media (orientation: portrait) {
+  .scene { background-position: 77% top; align-items: flex-end }
+}
+@media (max-width: 1120px) {
+  #app:not(.standalone) { grid-template-columns: 76px minmax(0,1fr) }
+  aside { padding: 0 10px }
+  .brand, .nav-item { padding: 0; justify-content: center }
+  .nav-item span, .brand strong, .bottom small { display: none }
+  .dashboard { gap: 4% }
+  h1 { font-size: 48px }
+  em { font-size: 31px }
+  .hero { height: clamp(275px, 44vh, 420px) }
+}
+@media (max-width: 810px) {
+  .dashboard { grid-template-columns: 100%; gap: 30px }
+  .hero { height: 268px }
+  h1 { font-size: 40px }
+  em { display: block; margin-left: 0; font-size: 28px }
+  .meta { margin: 12px 0 20px }
+  .launch { width: 160px; height: 45px; font-size: 16px }
+  footer { gap: 16px }
+}
+@media (max-width: 640px) {
+  body { --pad: 16px }
+  #app:not(.standalone) { display: block }
+  aside, nav { flex-direction: row; align-items: center; display: flex }
+  aside { height: 56px; z-index: 1; padding: 0 4px; border-bottom: 1px solid var(--line) }
+  .brand, nav hr { display: none }
+  nav { flex: 5 }
+  .bottom { margin: 0; flex: 1; padding: 0 }
+  .nav-item { height: 41px; margin: 0 }
+  .home { min-height: calc(100vh - 56px) }
+  .hero { height: 235px; background-position: 68% top }
+  h1 { font-size: 34px }
+  em { font-size: 24px }
+  .meta { flex-direction: column; align-items: flex-start; margin: 10px 0 16px; gap: 4px }
+  .meta span { border: 0 }
+  .channel { margin: 0 }
+  .launch { width: 138px; height: 42px }
+  main:not(.home) { padding-top: 24px }
+  .page-head { flex-wrap: wrap }
+  .page-head h2 { width: 100% }
+  .accounts .account { display: grid; grid-template-columns: 18px 1fr auto; padding: 12px 0; gap: 6px 10px }
+  .accounts .avatar { display: none }
+  .accounts .actions { grid-column: 2; grid-row: 2 }
+  .accounts .enter { grid-column: 3; grid-row: 1 / span 2 }
+  .categories { gap: 5px }
+  .categories button { padding: 0 10px }
+  .grid button { padding: 10px 4px }
+  .classic { padding: 8px }
+  .classic section { min-height: 540px; padding: 12px }
+  .classic .card { padding: 8px }
+  footer { display: grid; grid-template-columns: 1fr 1fr }
+  footer button:last-child { margin-left: 0 }
+}

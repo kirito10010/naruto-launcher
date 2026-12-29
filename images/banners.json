@@ -1,0 +1,8 @@
+{
+  "defaultId": "konoha-01",
+  "items": [
+    { "id": "konoha-01", "name": "默认", "file": "naruto-konoha-v1.png" },
+    { "id": "new-year-01", "name": "元旦", "file": "木叶迎新-v1.png", "eventId": "newyear" },
+    { "id": "spring-01", "name": "新年", "file": "konoha-lantern-v1.png", "eventId": "spring" }
+  ]
+}
